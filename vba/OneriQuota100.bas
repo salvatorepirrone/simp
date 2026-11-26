@@ -1,0 +1,179 @@
+Attribute VB_Name = "OneriQuota100"
+'==============================================================================
+' OneriQuota100 - riepilogo cumulativo dei file
+'                 "Pensioni_QuotaCento_Dettaglio_Oneri_*.xls"
+'
+' Macro:
+'   ElaboraOneriQuota100    chiede la cartella con i file, lancia
+'                           python\oneri_quota100.py e apre il riepilogo
+'   ElaboraOneriQuota100_Ricostruisci   come sopra ma rilegge tutti i file
+'                           ignorando la cache
+'   InstallaDipendenzeOneri installa i pacchetti Python necessari
+'
+' Il lavoro pesante (lettura dei .xls, deduplica, aggregazioni) e' tutto in
+' Python: Excel non apre MAI i file sorgente. Le esecuzioni successive alla
+' prima rileggono solo i file nuovi/modificati (cache in
+' <cartella>\_cache_oneri\), quindi restano rapide anche con molti file.
+'
+' PREREQUISITI:
+'   py -m pip install pandas pyarrow python-calamine openpyxl
+'   oneri_quota100.py nella stessa cartella del workbook oppure in
+'   SCRIPT_DIR_OVERRIDE
+'==============================================================================
+Option Explicit
+
+Private Const SCRIPT_NAME As String = "oneri_quota100.py"
+Private Const OUTPUT_NAME As String = "Riepilogo_Oneri_Quota100.xlsx"
+Private Const PYTHON_EXE_OVERRIDE As String = ""   ' es. "C:\Python312\python.exe"
+Private Const SCRIPT_DIR_OVERRIDE As String = ""   ' es. "C:\...\Scripts\"
+Private Const ESCLUDI_ELIMINATE As Boolean = False ' True = esclude "Pensione Eliminata" = SI
+Private Const TIMEOUT_SEC As Long = 1800           ' prima esecuzione su molti file
+
+Sub ElaboraOneriQuota100()
+    Esegui False
+End Sub
+
+Sub ElaboraOneriQuota100_Ricostruisci()
+    Esegui True
+End Sub
+
+Sub InstallaDipendenzeOneri()
+    Dim py As String
+    py = TrovaPython()
+    If py = "" Then Exit Sub
+    Shell "cmd.exe /c """"" & py & """ -m pip install pandas pyarrow python-calamine openpyxl && pause""", vbNormalFocus
+End Sub
+
+'------------------------------------------------------------------------------
+Private Sub Esegui(ricostruisci As Boolean)
+    Dim cartella As String
+    With Application.FileDialog(msoFileDialogFolderPicker)
+        .Title = "Cartella con i file Dettaglio Oneri Quota 100"
+        If .Show <> -1 Then Exit Sub
+        cartella = .SelectedItems(1)
+    End With
+    If Right(cartella, 1) <> "\" Then cartella = cartella & "\"
+
+    Dim py As String, script As String
+    py = TrovaPython()
+    If py = "" Then Exit Sub
+    script = CartellaScript() & SCRIPT_NAME
+    If Dir(script) = "" Then
+        MsgBox "Script non trovato:" & vbCrLf & script, vbCritical
+        Exit Sub
+    End If
+
+    Dim tmp As String, logPath As String, errPath As String, batPath As String, outXlsx As String
+    tmp = Environ$("TEMP")
+    If Right(tmp, 1) <> "\" Then tmp = tmp & "\"
+    logPath = tmp & "q100_oneri.log"
+    errPath = tmp & "q100_oneri_err.log"
+    batPath = tmp & "q100_oneri.bat"
+    outXlsx = cartella & OUTPUT_NAME
+
+    ' se il riepilogo e' aperto, chiudilo (altrimenti Python non puo' sovrascriverlo)
+    Dim wb As Workbook
+    For Each wb In Workbooks
+        If LCase(wb.FullName) = LCase(outXlsx) Then wb.Close SaveChanges:=False
+    Next wb
+
+    On Error Resume Next
+    Kill logPath: Kill errPath
+    On Error GoTo 0
+
+    Dim opz As String
+    If ricostruisci Then opz = opz & " --ricostruisci"
+    If ESCLUDI_ELIMINATE Then opz = opz & " --escludi-eliminate"
+
+    Dim f As Integer
+    f = FreeFile
+    Open batPath For Output As #f
+    Print #f, "@echo off"
+    ' cartella passata senza "\" finale: "C:\x\" farebbe saltare le virgolette
+    Print #f, """" & py & """ """ & script & """ """ & Left(cartella, Len(cartella) - 1) & """ """ & _
+              outXlsx & """" & opz & " 1> """ & logPath & """ 2> """ & errPath & """"
+    Print #f, "if %ERRORLEVEL% NEQ 0 type """ & errPath & """ >> """ & logPath & """"
+    Close #f
+
+    Shell "cmd.exe /c """ & batPath & """", vbHide
+
+    Dim t0 As Single, txt As String
+    t0 = Timer
+    Do
+        DoEvents
+        Application.Wait Now + TimeValue("00:00:01")
+        txt = Trim(LeggiTesto(logPath))
+        Application.StatusBar = "Elaborazione oneri Quota 100 con Python... " & CLng(Timer - t0) & "s"
+        If Left(txt, 2) = "OK" Or Left(txt, 6) = "ERRORE" Then Exit Do
+    Loop While Timer - t0 < TIMEOUT_SEC
+    Application.StatusBar = False
+
+    If Left(txt, 2) <> "OK" Then
+        MsgBox "Errore nello script Python:" & vbCrLf & Left(txt, 800), vbCritical
+        Exit Sub
+    End If
+
+    ' OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi
+    Dim p() As String
+    p = Split(Split(txt, vbCrLf)(0), "|")
+    Workbooks.Open outXlsx, ReadOnly:=True
+    MsgBox "File elaborati: " & p(1) & " (da cache: " & p(2) & ")" & vbCrLf & _
+           "Righe lette: " & Format(p(3), "#,##0") & vbCrLf & _
+           "Domande uniche: " & Format(p(4), "#,##0") & vbCrLf & _
+           "Duplicati tra file scartati: " & p(5) & vbCrLf & _
+           "Tempo Python: " & p(6) & " s", vbInformation, "Oneri Quota 100"
+End Sub
+
+'------------------------------------------------------------------------------
+Private Function CartellaScript() As String
+    Dim d As String
+    If Len(SCRIPT_DIR_OVERRIDE) > 0 Then
+        d = SCRIPT_DIR_OVERRIDE
+    Else
+        d = ThisWorkbook.Path   ' attenzione: su SharePoint non sincronizzato e' un URL
+    End If
+    If Right(d, 1) <> "\" Then d = d & "\"
+    CartellaScript = d
+End Function
+
+Private Function TrovaPython() As String
+    If Len(PYTHON_EXE_OVERRIDE) > 0 Then TrovaPython = PYTHON_EXE_OVERRIDE: Exit Function
+    Dim tmp As String, bat As String, outp As String, f As Integer, t0 As Single, r As String
+    tmp = Environ$("TEMP")
+    If Right(tmp, 1) <> "\" Then tmp = tmp & "\"
+    bat = tmp & "q100_py.bat": outp = tmp & "q100_py.txt"
+    On Error Resume Next: Kill outp: On Error GoTo 0
+    f = FreeFile
+    Open bat For Output As #f
+    Print #f, "@echo off"
+    Print #f, "(where py || where python) > """ & outp & """ 2>nul"
+    Close #f
+    Shell "cmd.exe /c """ & bat & """", vbHide
+    t0 = Timer
+    Do While Dir(outp) = "" And Timer - t0 < 10
+        DoEvents
+        Application.Wait Now + TimeValue("00:00:01")
+    Loop
+    Application.Wait Now + TimeValue("00:00:01")
+    r = LeggiTesto(outp)
+    If InStr(r, vbCrLf) > 0 Then r = Left(r, InStr(r, vbCrLf) - 1)
+    r = Trim(r)
+    If r = "" Then MsgBox "Python non trovato nel PATH: valorizza PYTHON_EXE_OVERRIDE.", vbCritical
+    TrovaPython = r
+End Function
+
+Private Function LeggiTesto(path As String) As String
+    If Dir(path) = "" Then Exit Function
+    Dim f As Integer, s As String, r As String
+    f = FreeFile
+    On Error GoTo Fine
+    Open path For Input As #f
+    Do While Not EOF(f)
+        Line Input #f, s
+        If Len(r) > 0 Then r = r & vbCrLf
+        r = r & s
+    Loop
+Fine:
+    Close #f
+    LeggiTesto = r
+End Function

@@ -103,3 +103,40 @@ selezione file, calcolo differenziale rispetto al mese precedente,
 scrittura nel Consolidato), solo con una riga per Provincia invece che per
 Sede, e con i percorsi risolti automaticamente sulla libreria SharePoint
 configurata.
+
+---
+
+# Oneri Quota 100 - riepilogo cumulativo
+
+Elabora insieme tutti i file `Pensioni_QuotaCento_Dettaglio_Oneri_*.xls`
+(anche `.xlsx`/`.csv`, anche in sottocartelle) e produce
+`Riepilogo_Oneri_Quota100.xlsx` nella stessa cartella.
+
+- `python/oneri_quota100.py` - lettura, deduplica, aggregazioni
+- `vba/OneriQuota100.bas` - macro `ElaboraOneriQuota100` (scegli la
+  cartella, attende Python, apre il riepilogo)
+
+Dipendenze (una volta sola, o macro `InstallaDipendenzeOneri`):
+
+```
+py -m pip install pandas pyarrow python-calamine openpyxl
+```
+
+Uso da riga di comando:
+
+```
+py oneri_quota100.py "C:\...\cartella_file" "C:\...\Riepilogo.xlsx" [--escludi-eliminate] [--no-dedup] [--ricostruisci]
+```
+
+Fogli prodotti: `Info`, `Oneri_Anno` (per anno x Stato), `Oneri_Anno_Gestione`,
+`Mese_Stato_N` e `Mese_Stato_Onere` (mese di presentazione x Stato),
+`Qualita_Mese` (% non definite, giorni dall'ultima variazione: segnala dati
+non aggiornati), `Regione_Anno`, `File`, `Duplicati`.
+
+Tempi: ogni file letto viene messo in cache (`_cache_oneri\`, formato
+Parquet). Alle esecuzioni successive si rileggono solo i file nuovi o
+modificati; i file nuovi vengono letti in parallelo. Test: 160.000 righe in
+5 file -> 4,6 s la prima volta, 1,2 s con la cache.
+
+Duplicati: se la stessa `Num Domanda` compare in piu' file si tiene la riga
+con `Data Ultima Var` piu' recente (disattivabile con `--no-dedup`).
