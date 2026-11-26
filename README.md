@@ -131,7 +131,13 @@ py oneri_quota100.py "C:\...\cartella_file" "C:\...\Riepilogo.xlsx" [--escludi-e
 Fogli prodotti: `Info`, `Oneri_Anno` (per anno x Stato), `Oneri_Anno_Gestione`,
 `Mese_Stato_N` e `Mese_Stato_Onere` (mese di presentazione x Stato),
 `Qualita_Mese` (% non definite, giorni dall'ultima variazione: segnala dati
-non aggiornati), `Regione_Anno`, `File`, `Duplicati`.
+non aggiornati), `Regione_Anno`, `Matrice`, `File`, `Duplicati`.
+
+`Matrice`: una riga per ogni combinazione presente nei dati di Anno domanda x
+Mese domanda x Sesso x Settore (pubblica/privata) x Stato x Decorrenza
+(anno-mese di `Decorrenza Onere`); per ogni cella `N Domande`,
+`Onere Complessivo` e la somma degli oneri di ciascun anno 2019-2040. Ha i
+filtri attivi ed e' pronta come origine di una tabella pivot.
 
 Tempi: ogni file letto viene messo in cache (`_cache_oneri\`, formato
 Parquet). Alle esecuzioni successive si rileggono solo i file nuovi o

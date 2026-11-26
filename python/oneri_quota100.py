@@ -17,6 +17,11 @@ e produce un unico file Excel di riepilogo con:
                        giorni dall'ultima variazione (indicatori di dati
                        non aggiornati)
   Regione_Anno         onere per Regione x anno
+  Matrice              una riga per ogni combinazione di Anno domanda, Mese
+                       domanda, Sesso, Settore, Stato, Decorrenza (anno-mese
+                       di Decorrenza Onere), con N Domande, Onere Complessivo
+                       e la somma degli oneri di ogni anno 2019..2040
+                       (con filtri; se supera il limite di Excel va in CSV)
   File                 elenco dei file letti (righe, ultima variazione,
                        letto da cache o no)
   Duplicati            domande presenti in piu' file (si tiene la versione
@@ -234,6 +239,35 @@ def carica_tutti(files, cache_dir, ricostruisci):
 # ----------------------------------------------------------------------------
 # Riepiloghi
 # ----------------------------------------------------------------------------
+DIM_MATRICE = ['Anno Domanda', 'Mese Domanda', 'Sesso', 'Settore', 'Stato',
+               'Decorrenza']
+MAX_RIGHE_XLSX = 1_000_000
+
+
+def matrice(df, anni):
+    """Una riga per ogni combinazione (presente nei dati) di
+    Anno/Mese domanda x Sesso x Settore x Stato x Decorrenza (anno-mese di
+    'Decorrenza Onere'); in ogni cella: n. domande, onere complessivo e
+    somma degli oneri di ciascun anno."""
+    m = pd.DataFrame({
+        'Anno Domanda': df[COL_PRES].dt.year.astype('Int64'),
+        'Mese Domanda': df[COL_PRES].dt.month.astype('Int64'),
+        'Sesso': df['Sesso'].astype(str) if 'Sesso' in df else '',
+        'Settore': df['Settore'].astype(str) if 'Settore' in df else '',
+        'Stato': df[COL_STATO].astype(str),
+        'Decorrenza': df['Decorrenza Onere'].dt.strftime('%Y-%m').fillna('(n.d.)')
+        if 'Decorrenza Onere' in df else '(n.d.)',
+    })
+    valori = [COL_ONERE_TOT] + anni
+    for c in valori:
+        m[c] = df[c].values
+    m['N Domande'] = 1
+    g = m.groupby(DIM_MATRICE, dropna=False, sort=True)[['N Domande'] + valori].sum()
+    # tutte le colonne-anno, anche se a zero: struttura stabile tra un'esecuzione
+    # e l'altra (pivot e formule collegate non si rompono)
+    return g.reset_index()
+
+
 def riepiloghi(df, anni, dup, info_file, oggi):
     out = {}
     df = df.copy()
@@ -285,6 +319,7 @@ def riepiloghi(df, anni, dup, info_file, oggi):
         r['TOTALE'] = r.sum(axis=1)
         out['Regione_Anno'] = r.sort_values('TOTALE', ascending=False).reset_index()
 
+    out['Matrice'] = matrice(df, anni)
     out['File'] = info_file
     out['Duplicati'] = dup
     return out
@@ -296,16 +331,26 @@ def scrivi_xlsx(fogli, path, parametri):
         pd.DataFrame(list(parametri.items()), columns=['Parametro', 'Valore']) \
             .to_excel(xw, sheet_name='Info', index=False)
         for nome, d in fogli.items():
+            if len(d) > MAX_RIGHE_XLSX:  # oltre il limite di Excel: solo CSV
+                csv = os.path.splitext(path)[0] + '_' + nome + '.csv'
+                d.to_csv(csv, sep=';', decimal=',', index=False, encoding='utf-8-sig')
+                d = pd.DataFrame({'Nota': ['%d righe: troppe per Excel, vedi %s'
+                                           % (len(d), os.path.basename(csv))]})
             d.to_excel(xw, sheet_name=nome[:31], index=False)
         for ws in xw.book.worksheets:
-            ws.freeze_panes = 'B2'
-            for col in ws.columns:
-                larg = max(len(str(c.value)) if c.value is not None else 0 for c in col[:200])
+            ws.freeze_panes = 'G2' if ws.title == 'Matrice' else 'B2'
+            if ws.title == 'Matrice' and ws.max_row > 1:
+                ws.auto_filter.ref = ws.dimensions  # filtri su tutte le colonne
+            for col in ws.iter_cols(max_row=min(ws.max_row, 200)):
+                larg = max(len(str(c.value)) if c.value is not None else 0 for c in col)
                 ws.column_dimensions[col[0].column_letter].width = min(max(10, larg + 2), 45)
-                for c in col[1:]:
-                    if isinstance(c.value, float):
+            # formato numerico: una sola passata, solo sulle celle float/data
+            for row in ws.iter_rows(min_row=2):
+                for c in row:
+                    v = c.value
+                    if isinstance(v, float):
                         c.number_format = '#,##0.00'
-                    elif hasattr(c.value, 'year'):
+                    elif hasattr(v, 'year'):
                         c.number_format = 'DD/MM/YYYY'
     os.replace(tmp, path)  # sostituzione atomica: Excel non legge mai un file a meta'
 
