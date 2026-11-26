@@ -27,6 +27,10 @@ Private Const OUTPUT_NAME As String = "Riepilogo_Oneri_Quota100.xlsx"
 Private Const PYTHON_EXE_OVERRIDE As String = ""   ' es. "C:\Python312\python.exe"
 Private Const SCRIPT_DIR_OVERRIDE As String = ""   ' es. "C:\...\Scripts\"
 Private Const ESCLUDI_ELIMINATE As Boolean = False ' True = esclude "Pensione Eliminata" = SI
+' True = scrive anche il file unico con TUTTE le righe e colonne (deduplicato) in
+' <cartella>\_consolidato\Consolidato_Oneri_Quota100.csv (+ .parquet).
+' Viene riscritto solo se i file in ingresso sono cambiati.
+Private Const CREA_CONSOLIDATO As Boolean = True
 Private Const TIMEOUT_SEC As Long = 1800           ' prima esecuzione su molti file
 
 Sub ElaboraOneriQuota100()
@@ -88,6 +92,7 @@ Private Sub Esegui(ricostruisci As Boolean)
     Dim opz As String
     If ricostruisci Then opz = opz & " --ricostruisci"
     If ESCLUDI_ELIMINATE Then opz = opz & " --escludi-eliminate"
+    If CREA_CONSOLIDATO Then opz = opz & " --consolidato"
 
     Dim f As Integer
     f = FreeFile
@@ -125,7 +130,9 @@ Private Sub Esegui(ricostruisci As Boolean)
            "Righe lette: " & Format(p(3), "#,##0") & vbCrLf & _
            "Domande uniche: " & Format(p(4), "#,##0") & vbCrLf & _
            "Duplicati tra file scartati: " & p(5) & vbCrLf & _
-           "Tempo Python: " & p(6) & " s", vbInformation, "Oneri Quota 100"
+           "Tempo Python: " & p(6) & " s" & _
+           IIf(CREA_CONSOLIDATO, vbCrLf & vbCrLf & "Consolidato: " & cartella & _
+               "_consolidato\Consolidato_Oneri_Quota100.csv", ""), vbInformation, "Oneri Quota 100"
 End Sub
 
 '------------------------------------------------------------------------------

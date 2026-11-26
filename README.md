@@ -138,5 +138,13 @@ Parquet). Alle esecuzioni successive si rileggono solo i file nuovi o
 modificati; i file nuovi vengono letti in parallelo. Test: 160.000 righe in
 5 file -> 4,6 s la prima volta, 1,2 s con la cache.
 
+File consolidato (`--consolidato`, attivo di default nella macro con
+`CREA_CONSOLIDATO = True`): `_consolidato\Consolidato_Oneri_Quota100.csv`
+con tutte le righe e tutte le colonne, deduplicato, con la colonna `File`
+di provenienza. Separatore `;` e decimali `,` (si apre con doppio clic in
+Excel italiano o con Power Query). Accanto c'e' un `.parquet` molto piu'
+compatto per Python/Power BI. Viene riscritto solo se i file sono cambiati.
+Non e' in formato .xlsx: oltre 1.048.576 righe Excel non lo aprirebbe.
+
 Duplicati: se la stessa `Num Domanda` compare in piu' file si tiene la riga
 con `Data Ultima Var` piu' recente (disattivabile con `--no-dedup`).

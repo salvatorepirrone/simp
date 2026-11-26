@@ -22,6 +22,8 @@ e produce un unico file Excel di riepilogo con:
   Duplicati            domande presenti in piu' file (si tiene la versione
                        con Data Ultima Var piu' recente)
 
+Con --consolidato scrive anche il file unico con tutti i dati (vedi sotto).
+
 TEMPI DI RISPOSTA - cache incrementale:
   leggere i .xls e' la parte lenta. Ogni file letto viene salvato in una
   cache (.parquet, o .pkl se pyarrow non e' installato) in
@@ -35,6 +37,10 @@ Opzioni:
   --no-dedup            non rimuove i duplicati tra file
   --cache <cartella>    cartella cache alternativa
   --ricostruisci        ignora la cache e rilegge tutto
+  --consolidato         scrive anche il file unico con tutte le righe e
+                        tutte le colonne (deduplicato), in
+                        <cartella_input>/_consolidato/:
+                        Consolidato_Oneri_Quota100.csv (+ .parquet)
 
 Output su stdout (letto dalla macro VBA):
   OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi
@@ -52,7 +58,7 @@ from concurrent.futures import ProcessPoolExecutor
 import pandas as pd
 
 ESTENSIONI = ('.xls', '.xlsx', '.xlsm', '.csv')
-SCHEMA_VER = 1  # incrementare se cambia il modo di leggere/normalizzare
+SCHEMA_VER = 3  # incrementare se cambia il modo di leggere/normalizzare
 
 COL_DOMANDA = 'Num Domanda'
 COL_PRES = 'Data Presentazione'
@@ -63,17 +69,12 @@ COL_ONERE_TOT = 'Onere Complessivo (€)'
 COL_IMPORTO = 'Importo Mensile Pensione (€)'
 RE_ONERE_ANNO = re.compile(r'^Onere (\d{4})')
 
-COL_TESTO = ['Num Domanda', 'Id Univoco', 'Sesso', 'Stato', 'Patronato',
-             'Ufficio', 'Regione', 'Provincia', 'Sede', 'Fonte', 'Settore',
-             'Gestione', 'Fondo', 'Pensione Eliminata', 'Descrizione Prodotto']
 COL_DATE = ['Data Nascita', 'Data Presentazione', 'Data Ultima Var',
             'Decorrenza Onere', 'Scadenza Onere']
-# colonne che servono per i riepiloghi: le altre non vengono messe in cache
-# (meno memoria, cache piu' piccola e piu' veloce)
-COL_UTILI = ['Num Domanda', 'Data Presentazione', 'Stato', 'Data Ultima Var',
-             'Regione', 'Provincia', 'Gestione', 'Fondo', 'Fonte',
-             'Pensione Eliminata', 'Importo Mensile Pensione (€)',
-             'Onere Complessivo (€)']
+COL_NUM = ['Bimestre', 'Trimestre']  # oltre a tutte le colonne in (€)
+CATEG = ['Sesso', 'Stato', 'Patronato', 'Ufficio', 'Regione', 'Provincia', 'Sede',
+         'Fonte', 'Settore', 'Gestione', 'Fondo', 'Pensione Eliminata',
+         'Descrizione Prodotto']
 
 
 # ----------------------------------------------------------------------------
@@ -128,19 +129,20 @@ def normalizza(header, rows):
     df = df.loc[:, [c for c in df.columns if c]]          # colonne senza nome
     df = df[df[COL_DOMANDA].astype(str).str.strip() != '']  # righe vuote
     anni = [c for c in df.columns if RE_ONERE_ANNO.match(c)]
-    keep = [c for c in COL_UTILI if c in df.columns] + anni
-    df = df[keep].copy()
+    # in cache si tengono TUTTE le colonne (servono al file consolidato)
+    keep = list(dict.fromkeys(df.columns))
+    df = df.loc[:, ~df.columns.duplicated()].copy()
     for c in keep:
         if c in COL_DATE:
             df[c] = to_date(df[c])
-        elif c in COL_TESTO:
+        elif '(€)' in c or c in COL_NUM:
+            df[c] = to_num(df[c])
+        else:  # tutto il resto resta testo (es. "Decorrenza Finestra Presunta" = 08/2019)
             v = df[c].astype(str).str.strip()
             # codici numerici letti come float (es. 2002806400113.0)
             df[c] = v.str.replace(r'\.0$', '', regex=True)
-        else:
-            df[c] = to_num(df[c])
     # testo ripetuto -> category: molta meno memoria e group-by piu' veloci
-    for c in ['Stato', 'Regione', 'Provincia', 'Gestione', 'Fondo', 'Fonte', 'Pensione Eliminata']:
+    for c in CATEG:
         if c in df.columns:
             df[c] = df[c].astype('category')
     return df
@@ -308,6 +310,33 @@ def scrivi_xlsx(fogli, path, parametri):
     os.replace(tmp, path)  # sostituzione atomica: Excel non legge mai un file a meta'
 
 
+def scrivi_consolidato(df, cartella_out, firma):
+    """Tutte le righe (dopo deduplica/filtri), tutte le colonne + 'File'.
+    - .parquet: veloce e compatto, per Python/Power BI/DuckDB
+    - .csv (separatore ';', decimali ',', UTF-8 con BOM): si apre con doppio
+      clic in Excel italiano o con Power Query. Niente .xlsx: oltre ~1 milione
+      di righe Excel non lo apre e scriverlo richiederebbe minuti."""
+    os.makedirs(cartella_out, exist_ok=True)
+    base = os.path.join(cartella_out, 'Consolidato_Oneri_Quota100')
+    # se file in ingresso e opzioni non sono cambiati, il consolidato e' gia' giusto
+    pf = base + '.firma'
+    try:
+        if open(pf).read() == firma and os.path.exists(base + '.csv'):
+            return False
+    except OSError:
+        pass
+    df = df.sort_values([COL_PRES, COL_DOMANDA])
+    if CACHE_EXT == '.parquet':
+        df.to_parquet(base + '.parquet.tmp', index=False)
+        os.replace(base + '.parquet.tmp', base + '.parquet')
+    df.to_csv(base + '.csv.tmp', sep=';', decimal=',', index=False,
+              encoding='utf-8-sig', date_format='%d/%m/%Y')
+    os.replace(base + '.csv.tmp', base + '.csv')
+    with open(pf, 'w') as fh:
+        fh.write(firma)
+    return True
+
+
 # ----------------------------------------------------------------------------
 def main():
     t0 = time.time()
@@ -318,6 +347,7 @@ def main():
     ap.add_argument('--escludi-eliminate', action='store_true')
     ap.add_argument('--no-dedup', action='store_true')
     ap.add_argument('--ricostruisci', action='store_true')
+    ap.add_argument('--consolidato', action='store_true')
     a = ap.parse_args()
 
     cartella = os.path.abspath(a.cartella)
@@ -325,7 +355,7 @@ def main():
     out_abs = os.path.abspath(a.output)
     files = []
     for root, dirs, names in os.walk(cartella):
-        dirs[:] = [d for d in dirs if not d.startswith('_cache')]
+        dirs[:] = [d for d in dirs if not d.startswith('_')]  # cache e consolidato
         for n in names:
             p = os.path.join(root, n)
             if n.lower().endswith(ESTENSIONI) and not n.startswith('~$') \
@@ -357,7 +387,7 @@ def main():
                            'Fonte_lettura': info[f][0],
                            'Secondi_lettura': round(info[f][1], 2)})
     df = pd.concat(parti, ignore_index=True)
-    for c in ['Stato', 'Regione', 'Provincia', 'Gestione', 'Fondo', 'Fonte', COL_ELIM]:
+    for c in CATEG + ['File']:
         if c in df.columns:
             df[c] = df[c].astype(str).astype('category')
     n_righe = len(df)
@@ -382,6 +412,10 @@ def main():
              'Pensioni eliminate escluse': 'SI' if a.escludi_eliminate else 'NO',
              'Ultima variazione nei dati': df[COL_ULTVAR].max()}
     scrivi_xlsx(fogli, a.output, param)
+    if a.consolidato:
+        firma = '|'.join(sorted(chiave_cache(f) for f in files)) + \
+            '|%s|%s' % (a.no_dedup, a.escludi_eliminate)
+        scrivi_consolidato(df, os.path.join(cartella, '_consolidato'), firma)
 
     n_cache = sum(1 for v in info.values() if v[0] == 'cache')
     print('OK|%d|%d|%d|%d|%d|%.1f' % (len(files), n_cache, n_righe, len(df),
