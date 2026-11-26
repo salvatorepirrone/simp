@@ -7,25 +7,19 @@ Elabora CUMULATIVAMENTE tutti i file "Pensioni_QuotaCento_Dettaglio_Oneri_*"
 (.xls / .xlsx / .csv) presenti in <cartella_input> (anche nelle sottocartelle)
 e produce un unico file Excel di riepilogo con:
 
-  Oneri_Anno           onere per anno di competenza (2019..2040), totale e
-                       diviso per Stato della domanda
-  Oneri_Anno_Gestione  onere per anno x Gestione
-  Mese_Stato_N         numero di domande per mese di presentazione x Stato
-  Mese_Stato_Onere     onere complessivo per mese di presentazione x Stato
-  Qualita_Mese         per mese di presentazione: n. domande, % ancora
-                       "Non definito", data ultima variazione max/mediana,
-                       giorni dall'ultima variazione (indicatori di dati
-                       non aggiornati)
-  Regione_Anno         onere per Regione x anno
-  Matrice              una riga per ogni combinazione di Anno domanda, Mese
-                       domanda, Sesso, Settore, Stato, Decorrenza (anno-mese
-                       di Decorrenza Onere), con N Domande, Onere Complessivo
-                       e la somma degli oneri di ogni anno 2019..2040
-                       (con filtri; se supera il limite di Excel va in CSV)
-  File                 elenco dei file letti (righe, ultima variazione,
-                       letto da cache o no)
-  Duplicati            domande presenti in piu' file (si tiene la versione
-                       con Data Ultima Var piu' recente)
+  Matrice    una riga per ogni combinazione presente nei dati di
+             File di provenienza x Anno domanda x Mese domanda x Sesso x
+             Settore x Stato x Decorrenza (anno-mese di Decorrenza Onere);
+             in ogni cella: N Domande, Onere Complessivo e la somma degli
+             oneri di ciascun anno 2019..2040. I duplicati sono esclusi.
+  Duplicati  tutte le righe delle domande presenti in piu' file, con
+             Esito = TENUTA (entra nella matrice) o SCARTATA. Si tiene la
+             riga con Data Ultima Var piu' recente; a parita' di data, quella
+             del file che viene dopo in ordine alfabetico.
+
+La tabella pivot (foglio "Pivot") basata sulla matrice viene creata dalla
+macro VBA OneriQuota100.bas all'apertura del file: openpyxl non sa
+generare tabelle pivot vere.
 
 Con --consolidato scrive anche il file unico con tutti i dati (vedi sotto).
 
@@ -133,7 +127,6 @@ def normalizza(header, rows):
     df = pd.DataFrame(rows, columns=header)
     df = df.loc[:, [c for c in df.columns if c]]          # colonne senza nome
     df = df[df[COL_DOMANDA].astype(str).str.strip() != '']  # righe vuote
-    anni = [c for c in df.columns if RE_ONERE_ANNO.match(c)]
     # in cache si tengono TUTTE le colonne (servono al file consolidato)
     keep = list(dict.fromkeys(df.columns))
     df = df.loc[:, ~df.columns.duplicated()].copy()
@@ -239,17 +232,18 @@ def carica_tutti(files, cache_dir, ricostruisci):
 # ----------------------------------------------------------------------------
 # Riepiloghi
 # ----------------------------------------------------------------------------
-DIM_MATRICE = ['Anno Domanda', 'Mese Domanda', 'Sesso', 'Settore', 'Stato',
+DIM_MATRICE = ['File', 'Anno Domanda', 'Mese Domanda', 'Sesso', 'Settore', 'Stato',
                'Decorrenza']
 MAX_RIGHE_XLSX = 1_000_000
 
 
 def matrice(df, anni):
-    """Una riga per ogni combinazione (presente nei dati) di
+    """Una riga per ogni combinazione (presente nei dati) di File x
     Anno/Mese domanda x Sesso x Settore x Stato x Decorrenza (anno-mese di
     'Decorrenza Onere'); in ogni cella: n. domande, onere complessivo e
     somma degli oneri di ciascun anno."""
     m = pd.DataFrame({
+        'File': df['File'].astype(str),
         'Anno Domanda': df[COL_PRES].dt.year.astype('Int64'),
         'Mese Domanda': df[COL_PRES].dt.month.astype('Int64'),
         'Sesso': df['Sesso'].astype(str) if 'Sesso' in df else '',
@@ -268,68 +262,9 @@ def matrice(df, anni):
     return g.reset_index()
 
 
-def riepiloghi(df, anni, dup, info_file, oggi):
-    out = {}
-    df = df.copy()
-    df['Mese Presentazione'] = df[COL_PRES].dt.to_period('M').astype(str).replace('NaT', '(senza data)')
-    df['_stato'] = df[COL_STATO].astype(str)
-    stato = df['_stato']
-
-    # 1. Oneri per anno, totale e per Stato
-    tot = df[anni].sum()
-    per_stato = df.groupby(stato, observed=True)[anni].sum().T
-    t = pd.concat([tot.rename('TOTALE'), per_stato], axis=1)
-    t.index = [RE_ONERE_ANNO.match(c).group(1) for c in t.index]
-    t.index.name = 'Anno'
-    out['Oneri_Anno'] = t.reset_index()
-
-    # 2. Oneri per anno x Gestione
-    if 'Gestione' in df.columns:
-        g = df.groupby(df['Gestione'].astype(str), observed=True)[anni].sum().T
-        g.index = t.index
-        out['Oneri_Anno_Gestione'] = g.reset_index()
-
-    # 3-4. Mese di presentazione x Stato (numero e onere)
-    n = pd.crosstab(df['Mese Presentazione'], stato, margins=True, margins_name='TOTALE')
-    out['Mese_Stato_N'] = n.reset_index()
-    o = pd.pivot_table(df, index='Mese Presentazione', columns='_stato',
-                       values=COL_ONERE_TOT, aggfunc='sum', fill_value=0,
-                       margins=True, margins_name='TOTALE', observed=True)
-    o.columns.name = None
-    out['Mese_Stato_Onere'] = o.reset_index()
-
-    # 5. Qualita' / aggiornamento per mese di presentazione
-    df['_nondef'] = stato.str.lower().str.contains('non definit')
-    df['_gg'] = (oggi - df[COL_ULTVAR]).dt.days
-    q = df.groupby('Mese Presentazione').agg(
-        Domande=(COL_DOMANDA, 'size'),
-        Non_definite=('_nondef', 'sum'),
-        Ultima_var_max=(COL_ULTVAR, 'max'),
-        Ultima_var_mediana=(COL_ULTVAR, 'median'),
-        Giorni_da_ultima_var_mediana=('_gg', 'median'),
-        Onere_complessivo=(COL_ONERE_TOT, 'sum'),
-    )
-    q.insert(2, 'Perc_non_definite', (q['Non_definite'] / q['Domande']).round(4))
-    out['Qualita_Mese'] = q.reset_index()
-
-    # 6. Regione x anno
-    if 'Regione' in df.columns:
-        r = df.groupby(df['Regione'].astype(str), observed=True)[anni].sum()
-        r.columns = t.index
-        r['TOTALE'] = r.sum(axis=1)
-        out['Regione_Anno'] = r.sort_values('TOTALE', ascending=False).reset_index()
-
-    out['Matrice'] = matrice(df, anni)
-    out['File'] = info_file
-    out['Duplicati'] = dup
-    return out
-
-
-def scrivi_xlsx(fogli, path, parametri):
+def scrivi_xlsx(fogli, path):
     tmp = path + '.tmp.xlsx'
     with pd.ExcelWriter(tmp, engine='openpyxl') as xw:
-        pd.DataFrame(list(parametri.items()), columns=['Parametro', 'Valore']) \
-            .to_excel(xw, sheet_name='Info', index=False)
         for nome, d in fogli.items():
             if len(d) > MAX_RIGHE_XLSX:  # oltre il limite di Excel: solo CSV
                 csv = os.path.splitext(path)[0] + '_' + nome + '.csv'
@@ -338,8 +273,8 @@ def scrivi_xlsx(fogli, path, parametri):
                                            % (len(d), os.path.basename(csv))]})
             d.to_excel(xw, sheet_name=nome[:31], index=False)
         for ws in xw.book.worksheets:
-            ws.freeze_panes = 'G2' if ws.title == 'Matrice' else 'B2'
-            if ws.title == 'Matrice' and ws.max_row > 1:
+            ws.freeze_panes = 'H2' if ws.title == 'Matrice' else 'B2'
+            if ws.max_row > 1:
                 ws.auto_filter.ref = ws.dimensions  # filtri su tutte le colonne
             for col in ws.iter_cols(max_row=min(ws.max_row, 200)):
                 larg = max(len(str(c.value)) if c.value is not None else 0 for c in col)
@@ -417,7 +352,7 @@ def main():
         anni_set.update(c for c in d.columns if RE_ONERE_ANNO.match(c))
     anni = sorted(anni_set)
 
-    parti, righe_info = [], []
+    parti = []
     for f in files:
         d = frames[f]
         for c in anni:
@@ -425,12 +360,6 @@ def main():
                 d[c] = 0.0
         d['File'] = os.path.relpath(f, cartella)
         parti.append(d)
-        righe_info.append({'File': os.path.relpath(f, cartella), 'Righe': len(d),
-                           'Ultima_var_max': d[COL_ULTVAR].max(),
-                           'Presentazione_min': d[COL_PRES].min(),
-                           'Presentazione_max': d[COL_PRES].max(),
-                           'Fonte_lettura': info[f][0],
-                           'Secondi_lettura': round(info[f][1], 2)})
     df = pd.concat(parti, ignore_index=True)
     for c in CATEG + ['File']:
         if c in df.columns:
@@ -438,25 +367,26 @@ def main():
     n_righe = len(df)
 
     # Duplicati tra file: tieni la riga con Data Ultima Var piu' recente
+    # (a parita', quella del file successivo in ordine alfabetico: sort stabile)
+    df = df.sort_values(COL_ULTVAR, na_position='first', kind='stable')
     dup_mask = df.duplicated(COL_DOMANDA, keep=False)
-    dup = df.loc[dup_mask, [COL_DOMANDA, COL_STATO, COL_ULTVAR, COL_ONERE_TOT, 'File']] \
-        .sort_values([COL_DOMANDA, COL_ULTVAR])
-    n_dup = int(dup_mask.sum() - dup[COL_DOMANDA].nunique()) if len(dup) else 0
-    if not a.no_dedup and n_dup:
-        df = df.sort_values(COL_ULTVAR, na_position='first') \
-            .drop_duplicates(COL_DOMANDA, keep='last')
+    tenute = ~df.duplicated(COL_DOMANDA, keep='last')
+    col_dup = [c for c in [COL_DOMANDA, 'File', COL_STATO, COL_PRES, COL_ULTVAR,
+                           'Decorrenza Onere', COL_ONERE_TOT] if c in df.columns]
+    dup = df.loc[dup_mask, col_dup].copy()
+    dup['Esito'] = 'SCARTATA'
+    if a.no_dedup:
+        dup['Esito'] = 'TENUTA (--no-dedup)'
+    else:
+        dup.loc[tenute[dup_mask], 'Esito'] = 'TENUTA'
+    dup = dup.sort_values([COL_DOMANDA, COL_ULTVAR])
+    n_dup = int((~tenute).sum())
+    if not a.no_dedup:
+        df = df[tenute]
     if a.escludi_eliminate and COL_ELIM in df.columns:
         df = df[df[COL_ELIM].astype(str).str.upper() != 'SI']
 
-    oggi = pd.Timestamp.today().normalize()
-    fogli = riepiloghi(df, anni, dup.head(100000), pd.DataFrame(righe_info), oggi)
-    param = {'Data elaborazione': time.strftime('%d/%m/%Y %H:%M'),
-             'Cartella': cartella, 'File letti': len(files),
-             'Righe lette': n_righe, 'Domande dopo filtri': len(df),
-             'Righe duplicate scartate': 0 if a.no_dedup else n_dup,
-             'Pensioni eliminate escluse': 'SI' if a.escludi_eliminate else 'NO',
-             'Ultima variazione nei dati': df[COL_ULTVAR].max()}
-    scrivi_xlsx(fogli, a.output, param)
+    scrivi_xlsx({'Matrice': matrice(df, anni), 'Duplicati': dup}, a.output)
     if a.consolidato:
         firma = '|'.join(sorted(chiave_cache(f) for f in files)) + \
             '|%s|%s' % (a.no_dedup, a.escludi_eliminate)

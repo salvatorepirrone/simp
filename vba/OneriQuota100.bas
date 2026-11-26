@@ -10,6 +10,12 @@ Attribute VB_Name = "OneriQuota100"
 '                           ignorando la cache
 '   InstallaDipendenzeOneri installa i pacchetti Python necessari
 '
+' Output: Riepilogo_Oneri_Quota100.xlsx con i fogli
+'   Matrice    (scritto da Python) File x Anno/Mese domanda x Sesso x Settore
+'              x Stato x Decorrenza, con N Domande e oneri sommati
+'   Duplicati  (scritto da Python) righe duplicate tra file, TENUTA/SCARTATA
+'   Pivot      (creato qui da CreaPivot) tabella pivot basata su Matrice
+'
 ' Il lavoro pesante (lettura dei .xls, deduplica, aggregazioni) e' tutto in
 ' Python: Excel non apre MAI i file sorgente. Le esecuzioni successive alla
 ' prima rileggono solo i file nuovi/modificati (cache in
@@ -125,7 +131,11 @@ Private Sub Esegui(ricostruisci As Boolean)
     ' OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
-    Workbooks.Open outXlsx, ReadOnly:=True
+    Dim wbOut As Workbook
+    Set wbOut = Workbooks.Open(outXlsx)
+    Application.StatusBar = "Creazione tabella pivot..."
+    CreaPivot wbOut
+    Application.StatusBar = False
     MsgBox "File elaborati: " & p(1) & " (da cache: " & p(2) & ")" & vbCrLf & _
            "Righe lette: " & Format(p(3), "#,##0") & vbCrLf & _
            "Domande uniche: " & Format(p(4), "#,##0") & vbCrLf & _
@@ -133,6 +143,64 @@ Private Sub Esegui(ricostruisci As Boolean)
            "Tempo Python: " & p(6) & " s" & _
            IIf(CREA_CONSOLIDATO, vbCrLf & vbCrLf & "Consolidato: " & cartella & _
                "_consolidato\Consolidato_Oneri_Quota100.csv", ""), vbInformation, "Oneri Quota 100"
+End Sub
+
+'------------------------------------------------------------------------------
+' Crea il foglio "Pivot" con una tabella pivot sull'intero foglio Matrice:
+'   filtri:  File, Sesso, Settore, Stato, Decorrenza
+'   righe:   Anno Domanda > Mese Domanda (mesi compressi)
+'   valori:  somma di N Domande, Onere Complessivo e di ogni Onere AAAA
+' Il layout si puo' poi cambiare liberamente trascinando i campi.
+Private Sub CreaPivot(wb As Workbook)
+    Dim wsM As Worksheet, wsP As Worksheet, rng As Range
+    Dim pc As PivotCache, pt As PivotTable
+    Dim c As Range, nome As Variant, inValori As Boolean
+
+    Set wsM = wb.Worksheets("Matrice")
+    If wsM.Range("A1").Value <> "File" Then Exit Sub   ' matrice finita in CSV (troppe righe)
+    Set rng = wsM.Range("A1").CurrentRegion
+
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    wb.Worksheets("Pivot").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+
+    Set wsP = wb.Worksheets.Add(Before:=wb.Worksheets(1))
+    wsP.Name = "Pivot"
+    Set pc = wb.PivotCaches.Create(SourceType:=xlDatabase, _
+        SourceData:="Matrice!" & rng.Address(ReferenceStyle:=xlR1C1))
+    Set pt = pc.CreatePivotTable(TableDestination:=wsP.Range("A3"), TableName:="PivotOneri")
+
+    pt.ManualUpdate = True
+    For Each nome In Array("File", "Sesso", "Settore", "Stato", "Decorrenza")
+        pt.PivotFields(nome).Orientation = xlPageField
+    Next nome
+    pt.PivotFields("Anno Domanda").Orientation = xlRowField
+    pt.PivotFields("Mese Domanda").Orientation = xlRowField
+
+    ' valori: tutte le colonne da "N Domande" in poi
+    For Each c In rng.Rows(1).Cells
+        If c.Value = "N Domande" Then inValori = True
+        If inValori Then
+            With pt.AddDataField(pt.PivotFields(c.Value), "Tot " & c.Value, xlSum)
+                .NumberFormat = IIf(c.Value = "N Domande", "#,##0", "#,##0.00")
+            End With
+        End If
+    Next c
+    pt.RowAxisLayout xlCompactRow
+    pt.ManualUpdate = False
+
+    On Error Resume Next
+    pt.PivotFields("Anno Domanda").ShowDetail = False   ' mesi compressi, si espandono con +
+    On Error GoTo 0
+
+    wsP.Range("A1").Value = "Oneri Quota 100 - pivot sul foglio Matrice (duplicati esclusi)"
+    wsP.Range("A1").Font.Bold = True
+    wsP.Activate
+    Application.DisplayAlerts = False
+    wb.Save
+    Application.DisplayAlerts = True
 End Sub
 
 '------------------------------------------------------------------------------
