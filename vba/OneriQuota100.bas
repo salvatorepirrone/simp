@@ -37,6 +37,13 @@ Sub ElaboraOneriQuota100_Ricostruisci()
     Esegui True
 End Sub
 
+' Dimentica il percorso dello script ricordato (utile se lo sposti)
+Sub ReimpostaPercorsoScriptOneri()
+    On Error Resume Next
+    DeleteSetting "SIMP_Pensioni", "OneriQuota100", "ScriptPath"
+    MsgBox "Percorso dello script dimenticato: verra' richiesto al prossimo avvio.", vbInformation
+End Sub
+
 Sub InstallaDipendenzeOneri()
     Dim py As String
     py = TrovaPython()
@@ -57,11 +64,8 @@ Private Sub Esegui(ricostruisci As Boolean)
     Dim py As String, script As String
     py = TrovaPython()
     If py = "" Then Exit Sub
-    script = CartellaScript() & SCRIPT_NAME
-    If Dir(script) = "" Then
-        MsgBox "Script non trovato:" & vbCrLf & script, vbCritical
-        Exit Sub
-    End If
+    script = TrovaScript()
+    If script = "" Then Exit Sub
 
     Dim tmp As String, logPath As String, errPath As String, batPath As String, outXlsx As String
     tmp = Environ$("TEMP")
@@ -125,15 +129,53 @@ Private Sub Esegui(ricostruisci As Boolean)
 End Sub
 
 '------------------------------------------------------------------------------
-Private Function CartellaScript() As String
-    Dim d As String
+' Cerca oneri_quota100.py senza usare Dir(): con il workbook aperto da
+' SharePoint/OneDrive ThisWorkbook.Path e' un URL (https://...) e Dir() va in
+' errore "Impossibile trovare il file". Ordine di ricerca:
+'   1. SCRIPT_DIR_OVERRIDE
+'   2. percorso scelto in precedenza (salvato nel registro con SaveSetting)
+'   3. cartella del workbook, solo se e' un percorso locale
+'   4. finestra di selezione: il percorso scelto viene ricordato
+Private Function TrovaScript() As String
+    Dim fso As Object, cand As String
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
     If Len(SCRIPT_DIR_OVERRIDE) > 0 Then
-        d = SCRIPT_DIR_OVERRIDE
-    Else
-        d = ThisWorkbook.Path   ' attenzione: su SharePoint non sincronizzato e' un URL
+        cand = SCRIPT_DIR_OVERRIDE
+        If Right(cand, 1) <> "\" Then cand = cand & "\"
+        cand = cand & SCRIPT_NAME
+        If fso.FileExists(cand) Then TrovaScript = cand: Exit Function
     End If
-    If Right(d, 1) <> "\" Then d = d & "\"
-    CartellaScript = d
+
+    cand = GetSetting("SIMP_Pensioni", "OneriQuota100", "ScriptPath", "")
+    If Len(cand) > 0 Then
+        If fso.FileExists(cand) Then TrovaScript = cand: Exit Function
+    End If
+
+    cand = ThisWorkbook.Path
+    If Len(cand) > 0 And LCase(Left(cand, 4)) <> "http" Then
+        cand = cand & "\" & SCRIPT_NAME
+        If fso.FileExists(cand) Then TrovaScript = cand: Exit Function
+    End If
+
+    MsgBox "Non trovo lo script " & SCRIPT_NAME & "." & vbCrLf & _
+           "Selezionalo nella finestra che segue (la scelta verra' ricordata).", vbInformation
+    With Application.FileDialog(msoFileDialogFilePicker)
+        .Title = "Seleziona " & SCRIPT_NAME
+        .AllowMultiSelect = False
+        .Filters.Clear
+        .Filters.Add "Script Python", "*.py"
+        If .Show <> -1 Then Exit Function
+        cand = .SelectedItems(1)
+    End With
+    If LCase(Left(cand, 4)) = "http" Or Not fso.FileExists(cand) Then
+        MsgBox "Il file scelto non e' su un percorso locale:" & vbCrLf & cand & vbCrLf & vbCrLf & _
+               "Python non puo' eseguire uno script da un indirizzo web. Sincronizza la " & _
+               "cartella con OneDrive (o copia lo script in una cartella locale) e riprova.", vbCritical
+        Exit Function
+    End If
+    SaveSetting "SIMP_Pensioni", "OneriQuota100", "ScriptPath", cand
+    TrovaScript = cand
 End Function
 
 Private Function TrovaPython() As String
