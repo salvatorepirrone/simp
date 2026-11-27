@@ -14,7 +14,8 @@ Attribute VB_Name = "AbbinaMorediPop"
 '   1. moredi      consolidato creato da OneriQuota100
 '                  (<nome>_consolidato.csv o .parquet); si tengono solo le
 '                  righe con Onere 2026 > 0 oppure Onere 2027 > 0
-'   2. decodifica  ID / Codice fiscale / Anno: decodifica l'Id Univoco
+'   2. decodifica  idanonimo / codicefiscale / anno: decodifica l'Id Univoco;
+'                  se il file ha piu' fogli, l'ID viene cercato in tutti
 '   3. pop         file da agganciare per Codice fiscale
 '   4. output      file Excel da creare (Salva con nome)
 '
@@ -124,7 +125,7 @@ Sub AbbinaMorediPop()
            "   Solo moredi: " & N(p(8)) & vbCrLf & _
            "   Solo pop: " & N(p(9)) & vbCrLf & vbCrLf & _
            "Righe nel file: " & N(p(11)) & " - tempo Python: " & p(12) & " s" & vbCrLf & _
-           "Colonne usate: " & p(13), vbInformation, "Abbinamento moredi / pop"
+           "Dettaglio: " & p(13), vbInformation, "Abbinamento moredi / pop"
 End Sub
 
 ' Dimentica il percorso dello script ricordato (utile se lo sposti)

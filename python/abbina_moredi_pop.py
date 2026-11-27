@@ -7,9 +7,12 @@ Uso: python abbina_moredi_pop.py <moredi> <decodifica> <pop> <output_xlsx> [opzi
                 (<nome>_consolidato.parquet oppure .csv). Se si indica il
                 .csv e accanto c'e' il .parquet, si usa il .parquet (molto
                 piu' veloce): il contenuto e' lo stesso.
-  <decodifica>  file con ID, Codice fiscale, Anno (.xls/.xlsx/.csv). Le
-                righe ripetute per i diversi anni vengono ridotte a una
-                per ID.
+  <decodifica>  file con idanonimo, codicefiscale, anno (.xls/.xlsx/.csv).
+                Se il file ha piu' fogli, l'ID viene cercato in TUTTI i
+                fogli (i fogli senza le due colonne vengono ignorati; un
+                foglio senza intestazione usa quella del foglio
+                precedente). Le righe ripetute per i diversi anni vengono
+                ridotte a una per ID.
   <pop>         file da agganciare per Codice fiscale (.xls/.xlsx/.csv)
   <output_xlsx> file Excel prodotto
 
@@ -26,7 +29,8 @@ Passi:
 
 Le colonne ID e Codice fiscale dei file decodifica e pop vengono
 individuate da sole: il Codice fiscale dal contenuto (formato a 16
-caratteri, omocodie comprese), l'ID dal nome della colonna. Se
+caratteri, omocodie comprese), l'ID dal nome della colonna (idanonimo,
+id, id univoco, ...). Se
 l'individuazione non va bene si possono forzare con:
   --col-id-dec  "<nome colonna ID nel file decodifica>"
   --col-cf-dec  "<nome colonna CF nel file decodifica>"
@@ -58,6 +62,46 @@ DATE_MOREDI = ['Data Nascita', 'Data Presentazione', 'Data Ultima Var',
 # ----------------------------------------------------------------------------
 # Lettura
 # ----------------------------------------------------------------------------
+def fogli_excel(path):
+    """Elenco (nome_foglio, righe) di TUTTI i fogli di un file Excel."""
+    try:
+        from python_calamine import CalamineWorkbook
+        wb = CalamineWorkbook.from_path(path)
+        return [(n, wb.get_sheet_by_name(n).to_python(skip_empty_area=True))
+                for n in wb.sheet_names]
+    except ImportError:
+        x = pd.read_excel(path, header=None, sheet_name=None, dtype=object)
+        return [(n, d.where(d.notna(), None).values.tolist()) for n, d in x.items()]
+
+
+def intestazione(riga):
+    """Nomi colonna puliti; vuoti o ripetuti resi unici."""
+    header, visti = [], {}
+    for i, h in enumerate(riga):
+        h = str(h).strip() if h is not None else ''
+        h = h or 'Colonna_%d' % (i + 1)
+        if h in visti:
+            visti[h] += 1
+            h = '%s_%d' % (h, visti[h])
+        else:
+            visti[h] = 1
+        header.append(h)
+    return header
+
+
+def tabella(righe, header=None):
+    """DataFrame da righe grezze: se header e' None la prima riga e'
+    l'intestazione, altrimenti tutte le righe sono dati."""
+    if header is None:
+        header, righe = intestazione(righe[0]), righe[1:]
+    n = len(header)
+    righe = [list(r[:n]) + [None] * (n - len(r)) for r in righe]
+    df = pd.DataFrame(righe, columns=header)
+    for c in df.columns:
+        df[c] = df[c].map(cella)
+    return df
+
+
 def leggi_tabella(path):
     """Primo foglio (o CSV) come DataFrame; header = prima riga. Dai file Excel
     si mantengono i tipi originali (numeri, date), cosi' finiscono nell'output
@@ -68,29 +112,54 @@ def leggi_tabella(path):
     if ext in ('.csv', '.txt'):
         return pd.read_csv(path, sep=None, engine='python', dtype=str,
                            encoding='utf-8-sig', keep_default_na=False)
-    try:
-        from python_calamine import CalamineWorkbook
-        rows = CalamineWorkbook.from_path(path).get_sheet_by_index(0) \
-            .to_python(skip_empty_area=True)
-    except ImportError:
-        rows = pd.read_excel(path, header=None, dtype=str).fillna('').values.tolist()
-    if not rows:
+    fogli = [(n, r) for n, r in fogli_excel(path) if r]
+    if not fogli:
         raise ValueError('file vuoto: ' + os.path.basename(path))
-    header = [str(c).strip() for c in rows[0]]
-    # nomi vuoti o ripetuti -> resi unici
-    visti = {}
-    for i, h in enumerate(header):
-        h = h or 'Colonna_%d' % (i + 1)
-        if h in visti:
-            visti[h] += 1
-            h = '%s_%d' % (h, visti[h])
-        else:
-            visti[h] = 1
-        header[i] = h
-    df = pd.DataFrame(rows[1:], columns=header)
-    for c in df.columns:
-        df[c] = df[c].map(cella)
-    return df
+    return tabella(fogli[0][1])
+
+
+def leggi_decodifica(path, col_id, col_cf):
+    """Legge la decodifica ID -> CF da TUTTI i fogli del file (o dal CSV).
+    In ogni foglio le colonne vengono individuate per nome (idanonimo,
+    codicefiscale) o, per il CF, dal contenuto. Un foglio senza riga di
+    intestazione (prima riga gia' con un codice fiscale) viene letto con le
+    colonne del foglio precedente. Restituisce (DataFrame _id/Codice Fiscale,
+    descrizione dei fogli usati, fogli scartati)."""
+    nome = os.path.basename(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in ('.csv', '.txt'):
+        fogli = [('csv', leggi_tabella(path), None)]
+    else:
+        fogli = []
+        for n, righe in fogli_excel(path):
+            if righe:
+                fogli.append((n, None, righe))
+
+    parti, usati, scartati = [], [], []
+    header_prec = None
+    for n, df, righe in fogli:
+        if df is None:
+            prima = [cella(v) for v in righe[0]]
+            ha_cf = any(isinstance(v, str) and RE_CF.match(v.strip().upper()) for v in prima)
+            if ha_cf and header_prec and len(prima) <= len(header_prec):
+                df = tabella(righe, header_prec)        # foglio di continuazione
+            else:
+                df = tabella(righe)
+        etichetta = '%s/%s' % (nome, n)
+        try:
+            c_cf = trova_col_cf(df, col_cf, etichetta)
+            c_id = trova_col_id(df, col_id, c_cf, etichetta)
+        except ValueError:
+            scartati.append(n)
+            continue
+        header_prec = list(df.columns)
+        parti.append(pd.DataFrame({'_id': norm_id(df[c_id]),
+                                   'Codice Fiscale': norm_cf(df[c_cf])}))
+        usati.append('%s (%d righe: ID=%s, CF=%s)' % (n, len(df), c_id, c_cf))
+    if not parti:
+        raise ValueError('nessun foglio di %s contiene le colonne ID e codice fiscale'
+                         % nome)
+    return pd.concat(parti, ignore_index=True), usati, scartati
 
 
 def cella(v):
@@ -144,11 +213,11 @@ def trova_col_id(df, forzata, escludi, nome_file):
         return forzata
     cand = [c for c in df.columns if c != escludi]
     for c in cand:                                   # nome esatto
-        if c.strip().lower() in ('id', 'id univoco', 'idunivoco', 'identificativo',
-                                 'id_univoco'):
+        if re.sub(r'[\s_]', '', c.lower()) in ('idanonimo', 'id', 'idunivoco',
+                                               'identificativo'):
             return c
-    for c in cand:                                   # nome che contiene "id"
-        if re.search(r'(^|[^a-z])id([^a-z]|$)|identific', c.lower()):
+    for c in cand:                                   # nome che inizia/contiene "id"
+        if re.search(r'^id|(^|[^a-z])id([^a-z]|$)|identific', c.lower()):
             return c
     raise ValueError('colonna ID non individuata in %s (colonne: %s): usa --col-id-dec'
                      % (nome_file, ', '.join(df.columns)))
@@ -272,11 +341,9 @@ def main():
     mor['_id'] = norm_id(mor[COL_ID_MOREDI])
 
     # 2. decodifica ID -> CF (una riga per ID)
-    dec = leggi_tabella(a.decodifica)
-    nd = os.path.basename(a.decodifica)
-    c_cf = trova_col_cf(dec, a.col_cf_dec, nd)
-    c_id = trova_col_id(dec, a.col_id_dec, c_cf, nd)
-    dec = pd.DataFrame({'_id': norm_id(dec[c_id]), 'Codice Fiscale': norm_cf(dec[c_cf])})
+    #    (tutti i fogli del file: l'ID viene cercato in ognuno)
+    dec, fogli_usati, fogli_scartati = leggi_decodifica(a.decodifica, a.col_id_dec,
+                                                        a.col_cf_dec)
     dec = dec[(dec['_id'] != '') & (dec['Codice Fiscale'] != '')].drop_duplicates()
     n_cf_per_id = dec.groupby('_id')['Codice Fiscale'].nunique()
     id_multi = n_cf_per_id[n_cf_per_id > 1].index
@@ -326,7 +393,10 @@ def main():
     scrivi_xlsx(m, a.output)
 
     conta = m['Presenza'].value_counts()
-    colonne = 'ID decodifica=%s; CF decodifica=%s; CF pop=%s' % (c_id, c_cf, c_cf_pop)
+    colonne = 'decodifica, fogli usati: %s' % '; '.join(fogli_usati)
+    if fogli_scartati:
+        colonne += ' - fogli ignorati (senza ID/CF): %s' % ', '.join(fogli_scartati)
+    colonne += ' - CF pop=%s' % c_cf_pop
     print('OK|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.1f|%s' % (
         n_mor_tot, len(mor), n_non_dec, len(id_multi), n_pop,
         conta.get('Entrambi', 0),

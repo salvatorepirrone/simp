@@ -178,9 +178,12 @@ La macro chiede, nell'ordine:
    c'e' il `.parquet` si usa quest'ultimo, piu' veloce). Si tengono solo le
    righe con `Onere 2026 (€)` > 0 **oppure** `Onere 2027 (€)` > 0
    (costante `ANNI_FILTRO`).
-2. **decodifica**: file con ID, Codice fiscale, Anno. Le righe ripetute per
-   anno vengono ridotte a una per ID; serve a tradurre `Id Univoco` di
-   moredi in Codice fiscale.
+2. **decodifica**: file con `idanonimo`, `codicefiscale`, `anno`. Le righe
+   ripetute per anno vengono ridotte a una per ID; serve a tradurre
+   `Id Univoco` di moredi in Codice fiscale. Se il file ha **piu' fogli**,
+   l'ID viene cercato in tutti; i fogli senza le due colonne (es. note)
+   vengono ignorati e un foglio senza riga di intestazione usa quella del
+   foglio precedente. Il messaggio finale elenca i fogli usati.
 3. **pop**: file da agganciare per Codice fiscale.
 4. nome e posizione del file Excel di output.
 
@@ -193,7 +196,7 @@ moredi, ogni combinazione e' una riga.
 
 Le colonne vengono individuate da sole: il Codice fiscale dal contenuto
 (16 caratteri, omocodie comprese; maiuscole/minuscole e spazi ignorati),
-l'ID della decodifica dal nome della colonna (`ID`, `Id Univoco`, ...). Se
+l'ID della decodifica dal nome della colonna (`idanonimo`, `ID`, ...). Se
 sbaglia si forzano con le costanti `COL_ID_DECODIFICA`, `COL_CF_DECODIFICA`,
 `COL_CF_POP`. Le colonne usate sono riportate nel messaggio finale.
 
