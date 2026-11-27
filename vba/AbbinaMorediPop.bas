@@ -110,22 +110,28 @@ Sub AbbinaMorediPop()
         Exit Sub
     End If
 
-    ' OK|moredi_tot|moredi_filtrate|id_non_dec|id_piu_cf|pop_righe|entrambi|
-    '    solo_moredi|solo_pop|cf_ripetuti_pop|righe_output|secondi|colonne
+    ' Risposta di Python (indici dell'array p dopo lo Split):
+    '  0 OK | 1 moredi_tot | 2 moredi_filtrate | 3 id_non_decodificati |
+    '  4 id_con_piu_cf | 5 pop_righe | 6 entrambi | 7 solo_moredi |
+    '  8 solo_pop | 9 cf_ripetuti_pop | 10 righe_output | 11 secondi | 12 dettaglio
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
     Workbooks.Open outXlsx
-    MsgBox "MOREDI: " & N(p(1)) & " righe, di cui " & N(p(2)) & " con onere " & _
-               Replace(ANNI_FILTRO, ",", " o ") & " > 0" & vbCrLf & _
-           "   ID non presenti nella decodifica: " & N(p(3)) & vbCrLf & _
-           "   ID con piu' codici fiscali (tenuto il primo): " & N(p(4)) & vbCrLf & _
-           "POP: " & N(p(6)) & " righe (codici fiscali ripetuti: " & N(p(10)) & ")" & vbCrLf & vbCrLf & _
-           "Presenza:" & vbCrLf & _
-           "   Entrambi: " & N(p(7)) & vbCrLf & _
-           "   Solo moredi: " & N(p(8)) & vbCrLf & _
-           "   Solo pop: " & N(p(9)) & vbCrLf & vbCrLf & _
-           "Righe nel file: " & N(p(11)) & " - tempo Python: " & p(12) & " s" & vbCrLf & _
-           "Dettaglio: " & p(13), vbInformation, "Abbinamento moredi / pop"
+
+    Dim msg As String
+    msg = "MOREDI: " & N(Campo(p, 1)) & " righe, di cui " & N(Campo(p, 2)) & _
+          " con onere " & Replace(ANNI_FILTRO, ",", " o ") & " > 0" & vbCrLf
+    msg = msg & "   ID non presenti nella decodifica: " & N(Campo(p, 3)) & vbCrLf
+    msg = msg & "   ID con piu' codici fiscali (tenuto il primo): " & N(Campo(p, 4)) & vbCrLf
+    msg = msg & "POP: " & N(Campo(p, 5)) & " righe (codici fiscali ripetuti: " & N(Campo(p, 9)) & ")" & vbCrLf & vbCrLf
+    msg = msg & "Presenza:" & vbCrLf
+    msg = msg & "   Entrambi: " & N(Campo(p, 6)) & vbCrLf
+    msg = msg & "   Solo moredi: " & N(Campo(p, 7)) & " (di cui ID non decodificati: " & N(Campo(p, 3)) & ")" & vbCrLf
+    msg = msg & "   Solo pop: " & N(Campo(p, 8)) & vbCrLf & vbCrLf
+    msg = msg & "Righe nel file: " & N(Campo(p, 10)) & " - tempo Python: " & Campo(p, 11) & " s" & vbCrLf & vbCrLf
+    ' MsgBox mostra al massimo ~1000 caratteri: il dettaglio dei fogli puo' essere lungo
+    msg = msg & "Dettaglio: " & Left(Campo(p, 12), 900 - Len(msg))
+    MsgBox msg, vbInformation, "Abbinamento moredi / pop"
 End Sub
 
 ' Dimentica il percorso dello script ricordato (utile se lo sposti)
@@ -145,6 +151,12 @@ End Sub
 '------------------------------------------------------------------------------
 Private Function N(v As String) As String
     N = Format(Val(v), "#,##0")
+End Function
+
+' Elemento i dell'array, oppure "" se non c'e' (niente errore 9 se Python
+' restituisce meno campi del previsto)
+Private Function Campo(p() As String, i As Integer) As String
+    If i <= UBound(p) Then Campo = p(i)
 End Function
 
 ' Finestra di scelta di un file; propone l'ultimo scelto per la stessa voce.
