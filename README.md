@@ -169,7 +169,7 @@ con `Data Ultima Var` piu' recente (disattivabile con `--no-dedup`).
 # Abbinamento moredi / pop
 
 - `python/abbina_moredi_pop.py` - filtro, decodifica, aggancio, output
-- `vba/AbbinaMorediPop.bas` - macro `AbbinaMorediPop`
+- `vba/AbbinaMorediPop.bas` - macro `AbbinaMorediPop` (modulo `modAbbinaMorediPop`)
 
 La macro chiede, nell'ordine:
 
@@ -212,3 +212,32 @@ Dipendenze: `py -m pip install pandas pyarrow python-calamine openpyxl xlsxwrite
 (macro `InstallaDipendenzeAbbina`). `xlsxwriter` e' facoltativo ma rende la
 scrittura dell'Excel ~2,5 volte piu' veloce. Test: 160.000 righe moredi,
 480.000 righe decodifica, 48.000 pop -> 93.000 righe di output in 15 s.
+
+---
+
+# Confronto tra due estrazioni moredi
+
+- `python/confronta_moredi.py` - aggancio per `Num Domanda`, filtro, differenza
+- `vba/ConfrontaMoredi.bas` - macro `ConfrontaMoredi` (modulo `modConfrontaMoredi`)
+
+La macro chiede il **primo** file moredi (estrazione meno recente), il
+**secondo** (piu' recente) - consolidati `.csv`/`.parquet` creati da
+`OneriQuota100` - e nome/posizione dell'output.
+
+Output, foglio `Confronto`, una riga per `Num Domanda`, solo le domande con
+`Onere 2026` > 0 in almeno uno dei due file:
+
+`Num Domanda | Id Univoco | Data Presentazione | Decorrenza Onere |
+Scadenza Onere | Importo Mensile Pensione | Onere Complessivo |
+Onere 2026 primo file | Onere 2026 secondo file |
+Differenza (secondo - primo) | Presenza`
+
+- i campi descrittivi sono presi dal secondo file (dal primo se la domanda
+  c'e' solo li')
+- domanda assente in un file: il suo onere vale 0 nella differenza
+- `Presenza` = Entrambi / Solo primo file / Solo secondo file
+- date `dd/mm/aaaa`, oneri senza decimali con separatore delle migliaia
+- anno confrontabile cambiando la costante `ANNO` nella macro
+
+Dipendenze: `py -m pip install pandas pyarrow xlsxwriter`.
+Test: 160.000 contro 154.000 domande in ~4,5 s.

@@ -1,4 +1,4 @@
-Attribute VB_Name = "AbbinaMorediPop"
+Attribute VB_Name = "modAbbinaMorediPop"
 '==============================================================================
 ' AbbinaMorediPop - aggancio tra il consolidato oneri ("moredi") e il file
 '                   "pop" tramite Codice fiscale
