@@ -174,7 +174,8 @@ con `Data Ultima Var` piu' recente (disattivabile con `--no-dedup`).
 La macro chiede, nell'ordine:
 
 1. **moredi**: un file consolidato creato da `OneriQuota100`
-   (`<nome>_consolidato.csv` o `.parquet`; se si sceglie il `.csv` e accanto
+   (`<nome>_consolidato.csv` o `.parquet`) oppure un `.xlsx`/`.xls` con lo
+   stesso tracciato (se si sceglie il `.csv` e accanto
    c'e' il `.parquet` si usa quest'ultimo, piu' veloce). Si tengono solo le
    righe con `Onere 2026 (€)` > 0 **oppure** `Onere 2027 (€)` > 0
    (costante `ANNI_FILTRO`).
@@ -221,8 +222,11 @@ scrittura dell'Excel ~2,5 volte piu' veloce. Test: 160.000 righe moredi,
 - `vba/ConfrontaMoredi.bas` - macro `ConfrontaMoredi` (modulo `modConfrontaMoredi`)
 
 La macro chiede il **primo** file moredi (estrazione meno recente), il
-**secondo** (piu' recente) - consolidati `.csv`/`.parquet` creati da
-`OneriQuota100` - e nome/posizione dell'output.
+**secondo** (piu' recente) e nome/posizione dell'output. I file moredi
+possono essere consolidati `.csv`/`.parquet` creati da `OneriQuota100`
+oppure `.xlsx`/`.xls` con lo stesso tracciato (anche su piu' fogli); i CSV
+salvati da Excel (codifica Windows) vanno bene; i nomi delle colonne sono
+riconosciuti anche se scritti diversamente (`ONERE 2026`, `Onere 2026 (€)`).
 
 Output, foglio `Confronto`, una riga per `Num Domanda`, solo le domande con
 `Onere 2026` > 0 in almeno uno dei due file:

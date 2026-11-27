@@ -49,7 +49,7 @@ Private Const REG_SEZ As String = "AbbinaMorediPop"
 Sub AbbinaMorediPop()
     Dim moredi As String, decod As String, pop As String, outXlsx As String
 
-    moredi = ScegliFile("1/3 - File consolidato MOREDI", "Consolidato oneri", "*.csv;*.parquet", "Moredi")
+    moredi = ScegliFile("1/3 - File consolidato MOREDI", "File moredi", "*.xlsx;*.xls;*.xlsm;*.csv;*.parquet", "Moredi")
     If moredi = "" Then Exit Sub
     decod = ScegliFile("2/3 - File di DECODIFICA (ID, Codice fiscale, Anno)", "Excel o CSV", "*.xls;*.xlsx;*.xlsm;*.csv", "Decodifica")
     If decod = "" Then Exit Sub

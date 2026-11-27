@@ -141,7 +141,7 @@ Private Function ScegliFile(titolo As String, chiave As String) As String
         .Title = titolo
         .AllowMultiSelect = False
         .Filters.Clear
-        .Filters.Add "Consolidato moredi", "*.csv;*.parquet"
+        .Filters.Add "File moredi", "*.xlsx;*.xls;*.xlsm;*.csv;*.parquet"
         .Filters.Add "Tutti i file", "*.*"
         If ultimo <> "" Then .InitialFileName = ultimo
         If .Show <> -1 Then Exit Function

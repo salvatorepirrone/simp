@@ -4,7 +4,8 @@ abbina_moredi_pop.py
 Uso: python abbina_moredi_pop.py <moredi> <decodifica> <pop> <output_xlsx> [opzioni]
 
   <moredi>      file consolidato creato da OneriQuota100 / oneri_quota100.py
-                (<nome>_consolidato.parquet oppure .csv). Se si indica il
+                (<nome>_consolidato.parquet oppure .csv) o un file
+                .xlsx/.xls con lo stesso tracciato. Se si indica il
                 .csv e accanto c'e' il .parquet, si usa il .parquet (molto
                 piu' veloce): il contenuto e' lo stesso.
   <decodifica>  file con idanonimo, codicefiscale, anno (.xls/.xlsx/.csv).
@@ -65,8 +66,6 @@ ESCLUDI_MOREDI = ['Id Univoco', 'Patronato', 'Ufficio', 'Regione', 'Provincia',
                   'Sede', 'Fonte', 'Descrizione Prodotto']
 ESCLUDI_POP = ['onere1']          # (piu' la colonna del codice fiscale di pop)
 RE_DATA_TESTO = re.compile(r'^(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})([ T].*)?$')
-DATE_MOREDI = ['Data Nascita', 'Data Presentazione', 'Data Ultima Var',
-               'Decorrenza Onere', 'Scadenza Onere']
 
 
 # ----------------------------------------------------------------------------
@@ -233,22 +232,151 @@ def trova_col_id(df, forzata, escludi, nome_file):
                      % (nome_file, ', '.join(df.columns)))
 
 
-def carica_moredi(path, anni):
+# ----------------------------------------------------------------------------
+# Lettura di un file moredi in qualunque formato (blocco identico in
+# confronta_moredi.py e abbina_moredi_pop.py)
+# ----------------------------------------------------------------------------
+COLONNE_MOREDI = [
+    'Num Domanda', 'Id Univoco', 'Sesso', 'Data Nascita', 'Data Presentazione',
+    'Bimestre', 'Trimestre', 'Stato', 'Data Ultima Var', 'Patronato', 'Ufficio',
+    'Regione', 'Provincia', 'Sede', 'Fonte', 'Settore', 'Gestione', 'Fondo',
+    'Decorrenza Finestra Presunta', 'Decorrenza Onere', 'Scadenza Onere',
+    'Importo Mensile Pensione (€)', 'Onere Complessivo (€)'] + \
+    ['Onere %d (€)' % a for a in range(2019, 2041)] + \
+    ['Pensione Eliminata', 'Descrizione Prodotto', 'File']
+DATE_MOREDI = ['Data Nascita', 'Data Presentazione', 'Data Ultima Var',
+               'Decorrenza Onere', 'Scadenza Onere']
+
+
+def _chiave(nome):
+    """'Onere 2026 (€)', 'onere_2026', 'ONERE 2026' -> 'onere2026'."""
+    return re.sub(r'[\s_().€\-]', '', str(nome).lower())
+
+
+def _leggi_csv_moredi(path):
+    """CSV con separatore e codifica qualsiasi (UTF-8 del consolidato, oppure
+    ANSI/Windows-1252 se salvato da Excel)."""
+    for enc in ('utf-8-sig', 'cp1252'):
+        try:
+            with open(path, encoding=enc) as fh:
+                prima = fh.readline()
+            break
+        except UnicodeDecodeError:
+            continue
+    sep = max([';', ',', '\t', '|'], key=prima.count)
+    return pd.read_csv(path, sep=sep, dtype=str, encoding=enc, keep_default_na=False)
+
+
+def _leggi_excel_moredi(path):
+    """.xlsx/.xls/.xlsm: legge i fogli che hanno l'intestazione 'Num Domanda'
+    (nelle prime 50 righe) e li mette insieme."""
+    try:
+        from python_calamine import CalamineWorkbook
+        wb = CalamineWorkbook.from_path(path)
+        fogli = [wb.get_sheet_by_name(n).to_python(skip_empty_area=True)
+                 for n in wb.sheet_names]
+    except ImportError:
+        x = pd.read_excel(path, header=None, sheet_name=None, dtype=object)
+        fogli = [d.where(d.notna(), None).values.tolist() for d in x.values()]
+    parti = []
+    for righe in fogli:
+        for i, r in enumerate(righe[:50]):
+            if any(_chiave(v) == 'numdomanda' for v in r):
+                header = [str(v).strip() if v is not None else '' for v in r]
+                n = len(header)
+                dati = [list(x[:n]) + [None] * (n - len(x)) for x in righe[i + 1:]]
+                df = pd.DataFrame(dati, columns=header)
+                parti.append(df.loc[:, [c for c in df.columns if c]])
+                break
+    if not parti:
+        raise ValueError("nessun foglio di %s ha la colonna 'Num Domanda'"
+                         % os.path.basename(path))
+    return pd.concat(parti, ignore_index=True)
+
+
+def _a_numero(v):
+    if v is None or v == '':
+        return 0.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace('€', '').replace(' ', '')
+    if ',' in s:                          # formato italiano 1.234,56
+        s = s.replace('.', '').replace(',', '.')
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _a_data(v):
+    if v is None or v == '':
+        return pd.NaT
+    if isinstance(v, (int, float)):       # numero seriale di Excel
+        return pd.Timestamp('1899-12-30') + pd.Timedelta(days=float(v))
+    if hasattr(v, 'year'):
+        return pd.Timestamp(v)
+    s = str(v).strip()[:10]
+    for f in ('%d/%m/%Y', '%Y-%m-%d', '%d-%m-%Y'):
+        try:
+            return pd.to_datetime(s, format=f)
+        except ValueError:
+            pass
+    return pd.NaT
+
+
+def leggi_moredi(path):
+    """Legge un file moredi .parquet / .csv / .xlsx / .xls e lo restituisce con
+    i nomi di colonna standard del consolidato (riconosciuti anche se scritti
+    diversamente: maiuscole, spazi, senza '(€)'), importi come numeri e date
+    come date. Se si sceglie un .csv e accanto c'e' il .parquet omonimo, si
+    usa il .parquet (stesso contenuto, molto piu' veloce)."""
     base, ext = os.path.splitext(path)
-    if ext.lower() == '.csv' and os.path.exists(base + '.parquet'):
-        path = base + '.parquet'
-    if path.lower().endswith('.parquet'):
+    ext = ext.lower()
+    if ext == '.csv' and os.path.exists(base + '.parquet'):
+        path, ext = base + '.parquet', '.parquet'
+    if ext == '.parquet':
         df = pd.read_parquet(path)
-    else:  # CSV del consolidato: separatore ';', decimali ','
-        df = pd.read_csv(path, sep=';', dtype=str, encoding='utf-8-sig',
-                         keep_default_na=False)
-        for c in df.columns:
-            if '(€)' in c:
-                df[c] = pd.to_numeric(df[c].str.replace('.', '', regex=False)
-                                      .str.replace(',', '.', regex=False),
-                                      errors='coerce').fillna(0.0)
-            elif c in DATE_MOREDI:
-                df[c] = pd.to_datetime(df[c], format='%d/%m/%Y', errors='coerce')
+    elif ext in ('.csv', '.txt'):
+        df = _leggi_csv_moredi(path)
+    else:
+        df = _leggi_excel_moredi(path)
+
+    std = {_chiave(c): c for c in COLONNE_MOREDI}
+    df = df.rename(columns={c: std.get(_chiave(c), c) for c in df.columns})
+    df = df.loc[:, ~df.columns.duplicated()]
+    for c in df.columns:
+        s = df[c]
+        if isinstance(s.dtype, pd.CategoricalDtype):
+            s = df[c] = s.astype(str)
+        solo_testo = (pd.api.types.is_string_dtype(s) or pd.api.types.is_object_dtype(s)) \
+            and s.map(lambda v: v is None or isinstance(v, str)).all()
+        if c in DATE_MOREDI:
+            if pd.api.types.is_datetime64_any_dtype(s):
+                continue
+            if solo_testo:                # veloce: conversione dell'intera colonna
+                t = s.fillna('').astype(str).str.strip().str[:10]
+                d = pd.to_datetime(t, format='%d/%m/%Y', errors='coerce')
+                d = d.fillna(pd.to_datetime(t, format='%Y-%m-%d', errors='coerce'))
+                df[c] = d
+            else:                         # misto (date Excel, numeri seriali, testo)
+                df[c] = pd.to_datetime(s.map(_a_data), errors='coerce')
+        elif '(€)' in c or c in ('Bimestre', 'Trimestre'):
+            if pd.api.types.is_numeric_dtype(s):
+                continue
+            if solo_testo:
+                t = s.fillna('').astype(str).str.strip().str.replace('€', '', regex=False) \
+                    .str.replace(' ', '', regex=False)
+                ita = t.str.contains(',', regex=False)
+                t = t.where(~ita, t.str.replace('.', '', regex=False)
+                            .str.replace(',', '.', regex=False))
+                df[c] = pd.to_numeric(t, errors='coerce').fillna(0.0)
+            else:
+                df[c] = s.map(_a_numero).astype(float)
+    return df
+
+
+def carica_moredi(path, anni):
+    df = leggi_moredi(path)
     if COL_ID_MOREDI not in df.columns:
         raise ValueError("colonna '%s' assente nel file moredi" % COL_ID_MOREDI)
     col_anni = []
