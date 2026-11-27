@@ -163,3 +163,41 @@ Non e' in formato .xlsx: oltre 1.048.576 righe Excel non lo aprirebbe.
 
 Duplicati: se la stessa `Num Domanda` compare in piu' file si tiene la riga
 con `Data Ultima Var` piu' recente (disattivabile con `--no-dedup`).
+
+---
+
+# Abbinamento moredi / pop
+
+- `python/abbina_moredi_pop.py` - filtro, decodifica, aggancio, output
+- `vba/AbbinaMorediPop.bas` - macro `AbbinaMorediPop`
+
+La macro chiede, nell'ordine:
+
+1. **moredi**: un file consolidato creato da `OneriQuota100`
+   (`<nome>_consolidato.csv` o `.parquet`; se si sceglie il `.csv` e accanto
+   c'e' il `.parquet` si usa quest'ultimo, piu' veloce). Si tengono solo le
+   righe con `Onere 2026 (€)` > 0 **oppure** `Onere 2027 (€)` > 0
+   (costante `ANNI_FILTRO`).
+2. **decodifica**: file con ID, Codice fiscale, Anno. Le righe ripetute per
+   anno vengono ridotte a una per ID; serve a tradurre `Id Univoco` di
+   moredi in Codice fiscale.
+3. **pop**: file da agganciare per Codice fiscale.
+4. nome e posizione del file Excel di output.
+
+Output, foglio `Abbinamento` (filtri attivi):
+`Codice Fiscale | Presenza | pop.<campi di pop> | moredi.<campi di moredi>`
+con `Presenza` = `Entrambi`, `Solo moredi`, `Solo pop` oppure
+`Solo moredi - ID non decodificato` (ID assente nella decodifica). E' un
+aggancio completo: se un codice fiscale compare piu' volte in pop o in
+moredi, ogni combinazione e' una riga.
+
+Le colonne vengono individuate da sole: il Codice fiscale dal contenuto
+(16 caratteri, omocodie comprese; maiuscole/minuscole e spazi ignorati),
+l'ID della decodifica dal nome della colonna (`ID`, `Id Univoco`, ...). Se
+sbaglia si forzano con le costanti `COL_ID_DECODIFICA`, `COL_CF_DECODIFICA`,
+`COL_CF_POP`. Le colonne usate sono riportate nel messaggio finale.
+
+Dipendenze: `py -m pip install pandas pyarrow python-calamine openpyxl xlsxwriter`
+(macro `InstallaDipendenzeAbbina`). `xlsxwriter` e' facoltativo ma rende la
+scrittura dell'Excel ~2,5 volte piu' veloce. Test: 160.000 righe moredi,
+480.000 righe decodifica, 48.000 pop -> 93.000 righe di output in 15 s.
