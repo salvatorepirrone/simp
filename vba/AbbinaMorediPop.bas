@@ -21,6 +21,9 @@ Attribute VB_Name = "AbbinaMorediPop"
 '
 ' Output, foglio "Abbinamento":
 '   Codice Fiscale | Presenza | pop.<campi pop> | moredi.<campi moredi>
+'   (esclusi: da pop il CF e onere1; da moredi Id Univoco, Patronato, Ufficio,
+'   Regione, Provincia, Sede, Fonte, Descrizione Prodotto)
+'   date dd/mm/aaaa, oneri con separatore delle migliaia e senza decimali
 '   Presenza = Entrambi / Solo moredi / Solo pop /
 '              Solo moredi - ID non decodificato
 '

@@ -23,6 +23,11 @@ Passi:
   3. aggancio per Codice fiscale con <pop> (full outer join)
   4. output, foglio "Abbinamento":
        Codice Fiscale | Presenza | pop.<campi di pop> | moredi.<campi di moredi>
+     Non vengono riportati: da pop la colonna del codice fiscale e onere1;
+     da moredi Id Univoco, Patronato, Ufficio, Regione, Provincia, Sede,
+     Fonte, Descrizione Prodotto.
+     Formati: date dd/mm/aaaa; campi "onere" con separatore delle migliaia e
+     senza decimali.
      Presenza = "Entrambi" / "Solo moredi" / "Solo pop" /
                 "Solo moredi - ID non decodificato" (ID assente nella
                 decodifica: il codice fiscale non e' noto)
@@ -55,6 +60,11 @@ RE_CF = re.compile(r'^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z]'
                    r'[0-9LMNPQRSTUV]{3}[A-Z]$')
 COL_ID_MOREDI = 'Id Univoco'
 MAX_RIGHE_XLSX = 1_048_575
+# campi da NON riportare nell'output
+ESCLUDI_MOREDI = ['Id Univoco', 'Patronato', 'Ufficio', 'Regione', 'Provincia',
+                  'Sede', 'Fonte', 'Descrizione Prodotto']
+ESCLUDI_POP = ['onere1']          # (piu' la colonna del codice fiscale di pop)
+RE_DATA_TESTO = re.compile(r'^(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})([ T].*)?$')
 DATE_MOREDI = ['Data Nascita', 'Data Presentazione', 'Data Ultima Var',
                'Decorrenza Onere', 'Scadenza Onere']
 
@@ -256,6 +266,38 @@ def carica_moredi(path, anni):
 
 
 # ----------------------------------------------------------------------------
+def e_onere(nome):
+    return 'onere' in nome.lower()
+
+
+def prepara_tipi(df):
+    """- colonne con date (oggetti data da Excel o testo gg/mm/aaaa o
+      aaaa-mm-gg) -> date vere, scritte come dd/mm/yyyy
+    - colonne 'onere' arrivate come testo (es. pop da CSV) -> numeri"""
+    for c in df.columns:
+        s = df[c]
+        # testo: object (pandas 2) oppure StringDtype (pandas 3)
+        if not (pd.api.types.is_object_dtype(s) or pd.api.types.is_string_dtype(s)):
+            continue
+        v = s.dropna()
+        v = v[v.astype(str).str.strip() != '']
+        if v.empty:
+            continue
+        camp = v.head(500)
+        if camp.map(lambda x: hasattr(x, 'year') and not isinstance(x, str)).all():
+            df[c] = pd.to_datetime(s, errors='coerce')
+        elif camp.map(lambda x: isinstance(x, str) and bool(RE_DATA_TESTO.match(x.strip()))).all():
+            t = s.astype(str).str.strip().str[:10]
+            df[c] = pd.to_datetime(t, format='%d/%m/%Y', errors='coerce') \
+                .fillna(pd.to_datetime(t, format='%Y-%m-%d', errors='coerce'))
+        elif e_onere(c) and camp.map(lambda x: isinstance(x, str)).any():
+            t = s.astype(str).str.strip()
+            t = t.where(~t.str.contains(',', regex=False),
+                        t.str.replace('.', '', regex=False).str.replace(',', '.', regex=False))
+            df[c] = pd.to_numeric(t, errors='coerce')
+    return df
+
+
 def scrivi_xlsx(df, path):
     """Scrive il foglio "Abbinamento". Con xlsxwriter scrive cella per cella in
     modalita' constant_memory: ~2,5 volte piu' veloce di DataFrame.to_excel e
@@ -275,12 +317,19 @@ def scrivi_xlsx(df, path):
     wb = xlsxwriter.Workbook(tmp, {'constant_memory': True})
     f_data = wb.add_format({'num_format': 'dd/mm/yyyy'})
     f_num = wb.add_format({'num_format': '#,##0.00'})
+    f_onere = wb.add_format({'num_format': '#,##0'})   # oneri: migliaia, senza decimali
     f_head = wb.add_format({'bold': True, 'bg_color': '#DDEBF7', 'border': 1})
     ws = wb.add_worksheet('Abbinamento')
 
-    colonne, tipi = [], []
+    colonne, tipi, fmt = [], [], []
     for i, c in enumerate(df.columns):
         s = df[c]
+        if e_onere(c):
+            fmt.append(f_onere)
+        elif pd.api.types.is_float_dtype(s) and (s.dropna() % 1 == 0).all():
+            fmt.append(None)     # interi diventati float per i vuoti (Bimestre, ...)
+        else:
+            fmt.append(f_num)
         if pd.api.types.is_datetime64_any_dtype(s):      # data -> seriale Excel
             s = (s - pd.Timestamp('1899-12-30')).dt.total_seconds() / 86400
             tipi.append(1)
@@ -305,15 +354,15 @@ def scrivi_xlsx(df, path):
             if t == 1:
                 wn(i, j, v, f_data)
             elif t == 2:
-                wn(i, j, v, f_num)
+                wn(i, j, v, fmt[j])
             elif t == 3:
-                wn(i, j, v)
+                wn(i, j, v, f_onere if fmt[j] is f_onere else None)
             elif isinstance(v, str):
                 wstr(i, j, v)
             elif isinstance(v, bool):
                 ws.write_boolean(i, j, v)
             elif isinstance(v, (int, float)):           # colonne miste (pop)
-                wn(i, j, v)
+                wn(i, j, v, f_onere if fmt[j] is f_onere else None)
             elif hasattr(v, 'year'):                    # date da Excel (pop)
                 ws.write_datetime(i, j, v, f_data)
             else:
@@ -359,12 +408,15 @@ def main():
     c_cf_pop = trova_col_cf(pop, a.col_cf_pop, os.path.basename(a.pop))
     cf_pop = norm_cf(pop[c_cf_pop])
     n_pop = len(pop)
-    pop = pop.add_prefix('pop.')
+    via = {c for c in pop.columns
+           if c == c_cf_pop or re.sub(r'[\s_]', '', c.lower()) in ESCLUDI_POP}
+    pop = pop.drop(columns=list(via)).add_prefix('pop.')
     pop['Codice Fiscale'] = cf_pop
     pop = pop[pop['Codice Fiscale'] != '']
     n_cf_rip_pop = int(pop['Codice Fiscale'].duplicated().sum())
 
-    mor_cols = [c for c in mor.columns if c not in ('_id', 'Codice Fiscale')]
+    mor_cols = [c for c in mor.columns
+                if c not in ['_id', 'Codice Fiscale'] + ESCLUDI_MOREDI]
     mor_out = mor[['Codice Fiscale'] + mor_cols].rename(
         columns={c: 'moredi.' + c for c in mor_cols})
     con_cf = mor_out[mor_out['Codice Fiscale'] != '']
@@ -390,7 +442,7 @@ def main():
 
     if len(m) > MAX_RIGHE_XLSX:
         raise RuntimeError('%d righe: troppe per un foglio Excel' % len(m))
-    scrivi_xlsx(m, a.output)
+    scrivi_xlsx(prepara_tipi(m), a.output)
 
     conta = m['Presenza'].value_counts()
     colonne = 'decodifica, fogli usati: %s' % '; '.join(fogli_usati)

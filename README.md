@@ -189,6 +189,14 @@ La macro chiede, nell'ordine:
 
 Output, foglio `Abbinamento` (filtri attivi):
 `Codice Fiscale | Presenza | pop.<campi di pop> | moredi.<campi di moredi>`
+
+- non riportati: da pop la colonna del codice fiscale (c'e' gia' la prima
+  colonna) e `onere1`; da moredi `Id Univoco`, `Patronato`, `Ufficio`,
+  `Regione`, `Provincia`, `Sede`, `Fonte`, `Descrizione Prodotto`
+  (liste `ESCLUDI_POP` / `ESCLUDI_MOREDI` in cima allo script)
+- date in formato `dd/mm/aaaa` (anche quelle di pop scritte come testo)
+- campi il cui nome contiene "onere": separatore delle migliaia, senza
+  decimali (solo formato: il valore nella cella resta esatto, al centesimo)
 con `Presenza` = `Entrambi`, `Solo moredi`, `Solo pop` oppure
 `Solo moredi - ID non decodificato` (ID assente nella decodifica). E' un
 aggancio completo: se un codice fiscale compare piu' volte in pop o in
