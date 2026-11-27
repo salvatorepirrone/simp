@@ -426,6 +426,60 @@ def prepara_tipi(df):
     return df
 
 
+def scrivi_xlsx_openpyxl(df, tmp, foglio, blocca):
+    """Ripiego se xlsxwriter non e' installato: openpyxl in modalita'
+    write_only, con gli stessi formati (date dd/mm/aaaa, oneri senza
+    decimali, altri importi con 2 decimali, interi senza decimali)."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet(foglio)
+    ws.freeze_panes = blocca
+    fmt, colonne = [], []
+    for i, c in enumerate(df.columns, start=1):
+        s = df[c]
+        ws.column_dimensions[get_column_letter(i)].width = min(max(10, len(c) + 2), 40)
+        if pd.api.types.is_datetime64_any_dtype(s):
+            fmt.append('DD/MM/YYYY')
+            s = s.astype(object).where(s.notna(), None)
+        elif 'onere' in c.lower():
+            fmt.append('#,##0')
+        elif pd.api.types.is_float_dtype(s) and (s.dropna() % 1 == 0).all():
+            fmt.append(None)
+        elif pd.api.types.is_numeric_dtype(s):
+            fmt.append('#,##0.00')
+        else:
+            fmt.append(None)
+        colonne.append(s.astype(object).where(s.notna(), None).tolist())
+
+    testa = []
+    for c in df.columns:
+        cel = WriteOnlyCell(ws, value=c)
+        cel.font = Font(bold=True)
+        cel.fill = PatternFill('solid', fgColor='DDEBF7')
+        testa.append(cel)
+    ws.append(testa)
+    for riga in zip(*colonne):
+        celle = []
+        for j, v in enumerate(riga):
+            if v is None or v == '' or isinstance(v, str):
+                celle.append(v if v != '' else None)
+                continue
+            f = fmt[j] or ('DD/MM/YYYY' if hasattr(v, 'year') else None)
+            if f:
+                cel = WriteOnlyCell(ws, value=v)
+                cel.number_format = f
+                celle.append(cel)
+            else:
+                celle.append(v)
+        ws.append(celle)
+    ws.auto_filter.ref = 'A1:%s%d' % (get_column_letter(len(df.columns)), len(df) + 1)
+    wb.save(tmp)
+
+
 def scrivi_xlsx(df, path):
     """Scrive il foglio "Abbinamento". Con xlsxwriter scrive cella per cella in
     modalita' constant_memory: ~2,5 volte piu' veloce di DataFrame.to_excel e
@@ -434,11 +488,7 @@ def scrivi_xlsx(df, path):
     try:
         import xlsxwriter
     except ImportError:
-        with pd.ExcelWriter(tmp, engine='openpyxl') as xw:
-            df.to_excel(xw, sheet_name='Abbinamento', index=False)
-            ws = xw.sheets['Abbinamento']
-            ws.freeze_panes = 'C2'
-            ws.auto_filter.ref = ws.dimensions
+        scrivi_xlsx_openpyxl(df, tmp, 'Abbinamento', 'C2')
         os.replace(tmp, path)
         return
 
