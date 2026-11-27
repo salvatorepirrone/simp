@@ -9,6 +9,7 @@ Attribute VB_Name = "modConfrontaMoredi"
 '                                   dell'output, lancia python\confronta_moredi.py
 '                                   e apre il risultato
 '   ReimpostaPercorsoScriptConfronto  dimentica il percorso dello script
+'   InstallaDipendenzeConfronto     installa i pacchetti Python necessari
 '
 ' Output, foglio "Confronto" (una riga per Num Domanda, filtri attivi):
 '   Num Domanda, Id Univoco, Data Presentazione, Decorrenza Onere,
@@ -19,7 +20,9 @@ Attribute VB_Name = "modConfrontaMoredi"
 ' Solo le domande con Onere 2026 > 0 in almeno uno dei due file.
 '
 ' PREREQUISITI:
-'   py -m pip install pandas pyarrow xlsxwriter
+'   py -m pip install pandas pyarrow python-calamine openpyxl xlsxwriter
+'   (xlsxwriter e' facoltativo: senza, l'Excel viene scritto con openpyxl,
+'   piu' lentamente ma con gli stessi formati)
 '==============================================================================
 Option Explicit
 
@@ -114,6 +117,13 @@ Sub ConfrontaMoredi()
     MsgBox msg, vbInformation, "Confronto moredi"
 End Sub
 
+Sub InstallaDipendenzeConfronto()
+    Dim py As String
+    py = TrovaPython()
+    If py = "" Then Exit Sub
+    Shell "cmd.exe /c """"" & py & """ -m pip install pandas pyarrow python-calamine openpyxl xlsxwriter && pause""", vbNormalFocus
+End Sub
+
 Sub ReimpostaPercorsoScriptConfronto()
     On Error Resume Next
     DeleteSetting REG_APP, REG_SEZ, "ScriptPath"
@@ -143,7 +153,9 @@ Private Function ScegliFile(titolo As String, chiave As String) As String
         .Filters.Clear
         .Filters.Add "File moredi", "*.xlsx;*.xls;*.xlsm;*.csv;*.parquet"
         .Filters.Add "Tutti i file", "*.*"
-        If ultimo <> "" Then .InitialFileName = ultimo
+        ' si propone la CARTELLA dell'ultimo file scelto (non il file: con un nome
+        ' di file preimpostato la finestra puo' mostrare solo file di quel tipo)
+        If ultimo <> "" Then .InitialFileName = Left(ultimo, InStrRev(ultimo, "\"))
         If .Show <> -1 Then Exit Function
         ScegliFile = .SelectedItems(1)
     End With

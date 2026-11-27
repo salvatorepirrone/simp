@@ -172,7 +172,9 @@ Private Function ScegliFile(titolo As String, descr As String, filtro As String,
         .Filters.Clear
         .Filters.Add descr, filtro
         .Filters.Add "Tutti i file", "*.*"
-        If ultimo <> "" Then .InitialFileName = ultimo
+        ' si propone la CARTELLA dell'ultimo file scelto (non il file: con un nome
+        ' di file preimpostato la finestra puo' mostrare solo file di quel tipo)
+        If ultimo <> "" Then .InitialFileName = Left(ultimo, InStrRev(ultimo, "\"))
         If .Show <> -1 Then Exit Function
         ScegliFile = .SelectedItems(1)
     End With

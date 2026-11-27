@@ -243,5 +243,7 @@ Differenza (secondo - primo) | Presenza`
 - date `dd/mm/aaaa`, oneri senza decimali con separatore delle migliaia
 - anno confrontabile cambiando la costante `ANNO` nella macro
 
-Dipendenze: `py -m pip install pandas pyarrow xlsxwriter`.
+Dipendenze: `py -m pip install pandas pyarrow python-calamine openpyxl xlsxwriter`
+(macro `InstallaDipendenzeConfronto`). `xlsxwriter` e' facoltativo: senza,
+l'Excel viene scritto con openpyxl, piu' lentamente ma con gli stessi formati.
 Test: 160.000 contro 154.000 domande in ~4,5 s.
