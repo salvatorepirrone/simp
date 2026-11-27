@@ -12,7 +12,7 @@ Attribute VB_Name = "modConfrontaMoredi"
 '   InstallaDipendenzeConfronto     installa i pacchetti Python necessari
 '
 ' Output, foglio "Confronto" (una riga per Num Domanda, filtri attivi):
-'   Num Domanda, Id Univoco, Data Presentazione, Decorrenza Onere,
+'   Num Domanda, Id Univoco, Settore, Fondo, Data Presentazione, Decorrenza Onere,
 '   Scadenza Onere, Importo Mensile Pensione, Onere Complessivo
 '   (dal secondo file; dal primo se la domanda c'e' solo li'),
 '   Onere 2026 primo file, Onere 2026 secondo file,

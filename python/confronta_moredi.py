@@ -10,8 +10,9 @@ per Num Domanda.
 
   - si tengono solo le domande con Onere <anno> > 0 in ALMENO uno dei due file
   - campi riportati (una volta sola):
-      Num Domanda, Id Univoco, Data Presentazione, Decorrenza Onere,
-      Scadenza Onere, Importo Mensile Pensione (€), Onere Complessivo (€)
+      Num Domanda, Id Univoco, Settore, Fondo, Data Presentazione,
+      Decorrenza Onere, Scadenza Onere, Importo Mensile Pensione (€),
+      Onere Complessivo (€)
     presi dal SECONDO file; se la domanda c'e' solo nel primo, dal primo
   - Onere <anno> (€) primo file, Onere <anno> (€) secondo file,
     Differenza Onere <anno> (€) = secondo - primo (assente = 0)
@@ -37,8 +38,11 @@ import pandas as pd
 
 COL_DOM = 'Num Domanda'
 COL_ULTVAR = 'Data Ultima Var'
-CAMPI = ['Num Domanda', 'Id Univoco', 'Data Presentazione', 'Decorrenza Onere',
-         'Scadenza Onere', 'Importo Mensile Pensione (€)', 'Onere Complessivo (€)']
+CAMPI = ['Num Domanda', 'Id Univoco', 'Settore', 'Fondo', 'Data Presentazione',
+         'Decorrenza Onere', 'Scadenza Onere', 'Importo Mensile Pensione (€)',
+         'Onere Complessivo (€)']
+# campi che, se mancano in un file, restano vuoti invece di dare errore
+FACOLTATIVI = ['Settore', 'Fondo']
 MAX_RIGHE_XLSX = 1_048_575
 
 
@@ -188,6 +192,9 @@ def leggi_moredi(path):
 def carica_moredi(path, col_onere):
     df = leggi_moredi(path)
     nome = os.path.basename(path)
+    for c in FACOLTATIVI:
+        if c not in df.columns:
+            df[c] = ''
     for c in CAMPI + [col_onere]:
         if c not in df.columns:
             raise ValueError("colonna '%s' assente in %s" % (c, nome))

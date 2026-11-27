@@ -231,7 +231,7 @@ riconosciuti anche se scritti diversamente (`ONERE 2026`, `Onere 2026 (€)`).
 Output, foglio `Confronto`, una riga per `Num Domanda`, solo le domande con
 `Onere 2026` > 0 in almeno uno dei due file:
 
-`Num Domanda | Id Univoco | Data Presentazione | Decorrenza Onere |
+`Num Domanda | Id Univoco | Settore | Fondo | Data Presentazione | Decorrenza Onere |
 Scadenza Onere | Importo Mensile Pensione | Onere Complessivo |
 Onere 2026 primo file | Onere 2026 secondo file |
 Differenza (secondo - primo) | Presenza`
