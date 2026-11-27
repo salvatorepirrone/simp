@@ -37,12 +37,15 @@ Opzioni:
   --cache <cartella>    cartella cache alternativa
   --ricostruisci        ignora la cache e rilegge tutto
   --consolidato         scrive anche il file unico con tutte le righe e
-                        tutte le colonne (deduplicato), in
-                        <cartella_input>/_consolidato/:
-                        Consolidato_Oneri_Quota100.csv (+ .parquet)
+                        tutte le colonne (deduplicato), accanto all'output:
+                        <cartella_output>/_consolidato_<nome>/<nome>_consolidato.csv
+                        (+ .parquet), dove <nome> e' il nome dell'output
+
+I file senza intestazione 'Num Domanda' (es. riepiloghi di altri monitoraggi
+salvati nella stessa cartella) vengono ignorati e segnalati.
 
 Output su stdout (letto dalla macro VBA):
-  OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi
+  OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi|n_ignorati|file_ignorati
   oppure  ERRORE|messaggio
 """
 import os
@@ -76,6 +79,11 @@ CATEG = ['Sesso', 'Stato', 'Patronato', 'Ufficio', 'Regione', 'Provincia', 'Sede
          'Descrizione Prodotto']
 
 
+class SenzaIntestazione(ValueError):
+    """Il file non e' un Dettaglio Oneri (es. il riepilogo di un altro
+    monitoraggio salvato nella stessa cartella): viene ignorato."""
+
+
 # ----------------------------------------------------------------------------
 # Lettura di un singolo file
 # ----------------------------------------------------------------------------
@@ -103,7 +111,7 @@ def leggi_righe(path):
     for i, r in enumerate(rows[:50]):
         if any(str(c).strip() == COL_DOMANDA for c in r):
             return [str(c).strip() for c in r], rows[i + 1:]
-    raise ValueError("intestazione '%s' non trovata" % COL_DOMANDA)
+    raise SenzaIntestazione("intestazione '%s' non trovata" % COL_DOMANDA)
 
 
 def to_num(s):
@@ -185,15 +193,23 @@ def _worker(path):
     try:
         df, sec = leggi_file(path)
         return path, df, sec, None
+    except SenzaIntestazione:
+        return path, None, 0.0, 'IGNORA'
     except Exception as e:  # noqa: BLE001
         return path, None, 0.0, '%s: %s' % (type(e).__name__, e)
 
 
 def carica_tutti(files, cache_dir, ricostruisci):
+    """Restituisce (frames, info, ignorati): i file senza intestazione
+    'Num Domanda' finiscono in ignorati (ricordati in cache con un .ignora,
+    cosi' non vengono riaperti alle esecuzioni successive)."""
     os.makedirs(cache_dir, exist_ok=True)
-    frames, info, da_leggere = {}, {}, []
+    frames, info, da_leggere, ignorati = {}, {}, [], []
     for f in files:
         cp = os.path.join(cache_dir, chiave_cache(f) + CACHE_EXT)
+        if not ricostruisci and os.path.exists(cp[:-len(CACHE_EXT)] + '.ignora'):
+            ignorati.append(f)
+            continue
         if not ricostruisci and os.path.exists(cp):
             try:
                 frames[f] = carica_cache(cp)
@@ -212,6 +228,10 @@ def carica_tutti(files, cache_dir, ricostruisci):
             risultati = [_worker(f) for f, _ in da_leggere]
         cps = dict(da_leggere)
         for f, df, sec, err in risultati:
+            if err == 'IGNORA':
+                ignorati.append(f)
+                open(cps[f][:-len(CACHE_EXT)] + '.ignora', 'w').close()
+                continue
             if err:
                 raise RuntimeError('lettura %s fallita - %s' % (os.path.basename(f), err))
             salva_cache(df, cps[f])
@@ -219,14 +239,15 @@ def carica_tutti(files, cache_dir, ricostruisci):
             info[f] = ('letto', sec)
 
     # pulizia cache orfane (file rimossi o modificati)
-    valide = {chiave_cache(f) + CACHE_EXT for f in files}
+    chiavi = {chiave_cache(f) for f in files}
+    valide = {k + CACHE_EXT for k in chiavi} | {k + '.ignora' for k in chiavi}
     for n in os.listdir(cache_dir):
-        if n.endswith(CACHE_EXT) and n not in valide:
+        if n.endswith((CACHE_EXT, '.ignora')) and n not in valide:
             try:
                 os.remove(os.path.join(cache_dir, n))
             except OSError:
                 pass
-    return frames, info
+    return frames, info, ignorati
 
 
 # ----------------------------------------------------------------------------
@@ -290,14 +311,13 @@ def scrivi_xlsx(fogli, path):
     os.replace(tmp, path)  # sostituzione atomica: Excel non legge mai un file a meta'
 
 
-def scrivi_consolidato(df, cartella_out, firma):
+def scrivi_consolidato(df, base, firma):
     """Tutte le righe (dopo deduplica/filtri), tutte le colonne + 'File'.
     - .parquet: veloce e compatto, per Python/Power BI/DuckDB
     - .csv (separatore ';', decimali ',', UTF-8 con BOM): si apre con doppio
       clic in Excel italiano o con Power Query. Niente .xlsx: oltre ~1 milione
       di righe Excel non lo apre e scriverlo richiederebbe minuti."""
-    os.makedirs(cartella_out, exist_ok=True)
-    base = os.path.join(cartella_out, 'Consolidato_Oneri_Quota100')
+    os.makedirs(os.path.dirname(base), exist_ok=True)
     # se file in ingresso e opzioni non sono cambiati, il consolidato e' gia' giusto
     pf = base + '.firma'
     try:
@@ -345,7 +365,11 @@ def main():
     if not files:
         raise RuntimeError('nessun file .xls/.xlsx/.csv in ' + cartella)
 
-    frames, info = carica_tutti(files, cache_dir, a.ricostruisci)
+    frames, info, ignorati = carica_tutti(files, cache_dir, a.ricostruisci)
+    files = [f for f in files if f in frames]
+    if not files:
+        raise RuntimeError('nessun file Dettaglio Oneri (con colonna %s) in %s'
+                           % (COL_DOMANDA, cartella))
 
     anni_set = set()
     for d in frames.values():
@@ -390,11 +414,17 @@ def main():
     if a.consolidato:
         firma = '|'.join(sorted(chiave_cache(f) for f in files)) + \
             '|%s|%s' % (a.no_dedup, a.escludi_eliminate)
-        scrivi_consolidato(df, os.path.join(cartella, '_consolidato'), firma)
+        # accanto all'output, in una cartella che inizia con "_" (mai letta come input)
+        nome = os.path.splitext(os.path.basename(out_abs))[0]
+        base = os.path.join(os.path.dirname(out_abs), '_consolidato_' + nome,
+                            nome + '_consolidato')
+        scrivi_consolidato(df, base, firma)
 
     n_cache = sum(1 for v in info.values() if v[0] == 'cache')
-    print('OK|%d|%d|%d|%d|%d|%.1f' % (len(files), n_cache, n_righe, len(df),
-                                      n_dup, time.time() - t0))
+    ign = ';'.join(os.path.relpath(f, cartella) for f in ignorati)
+    print('OK|%d|%d|%d|%d|%d|%.1f|%d|%s' % (len(files), n_cache, n_righe, len(df),
+                                            n_dup, time.time() - t0, len(ignorati),
+                                            ign[:500]))
 
 
 if __name__ == '__main__':

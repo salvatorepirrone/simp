@@ -4,8 +4,10 @@ Attribute VB_Name = "OneriQuota100"
 '                 "Pensioni_QuotaCento_Dettaglio_Oneri_*.xls"
 '
 ' Macro:
-'   ElaboraOneriQuota100    chiede la cartella con i file, lancia
-'                           python\oneri_quota100.py e apre il riepilogo
+'   ElaboraOneriQuota100    chiede la cartella con i file e nome/posizione
+'                           del file di output, lancia python\oneri_quota100.py
+'                           e apre il risultato (la stessa macro serve per
+'                           piu' monitoraggi: basta dare un nome diverso)
 '   ElaboraOneriQuota100_Ricostruisci   come sopra ma rilegge tutti i file
 '                           ignorando la cache
 '   InstallaDipendenzeOneri installa i pacchetti Python necessari
@@ -29,12 +31,13 @@ Attribute VB_Name = "OneriQuota100"
 Option Explicit
 
 Private Const SCRIPT_NAME As String = "oneri_quota100.py"
-Private Const OUTPUT_NAME As String = "Riepilogo_Oneri_Quota100.xlsx"
+Private Const OUTPUT_NAME As String = "Riepilogo_Oneri_Quota100.xlsx"  ' nome proposto la prima volta
 Private Const PYTHON_EXE_OVERRIDE As String = ""   ' es. "C:\Python312\python.exe"
 Private Const SCRIPT_DIR_OVERRIDE As String = ""   ' es. "C:\...\Scripts\"
 Private Const ESCLUDI_ELIMINATE As Boolean = False ' True = esclude "Pensione Eliminata" = SI
-' True = scrive anche il file unico con TUTTE le righe e colonne (deduplicato) in
-' <cartella>\_consolidato\Consolidato_Oneri_Quota100.csv (+ .parquet).
+' True = scrive anche il file unico con TUTTE le righe e colonne (deduplicato)
+' accanto all'output: <cartella output>\_consolidato_<nome>\<nome>_consolidato.csv
+' (+ .parquet), dove <nome> e' il nome scelto per il file di output.
 ' Viene riscritto solo se i file in ingresso sono cambiati.
 Private Const CREA_CONSOLIDATO As Boolean = True
 Private Const TIMEOUT_SEC As Long = 1800           ' prima esecuzione su molti file
@@ -71,19 +74,23 @@ Private Sub Esegui(ricostruisci As Boolean)
     End With
     If Right(cartella, 1) <> "\" Then cartella = cartella & "\"
 
+    ' nome e posizione del file di output (proposta: ultima scelta per questa cartella)
+    Dim outXlsx As String
+    outXlsx = ChiediOutput(cartella)
+    If outXlsx = "" Then Exit Sub
+
     Dim py As String, script As String
     py = TrovaPython()
     If py = "" Then Exit Sub
     script = TrovaScript()
     If script = "" Then Exit Sub
 
-    Dim tmp As String, logPath As String, errPath As String, batPath As String, outXlsx As String
+    Dim tmp As String, logPath As String, errPath As String, batPath As String
     tmp = Environ$("TEMP")
     If Right(tmp, 1) <> "\" Then tmp = tmp & "\"
     logPath = tmp & "q100_oneri.log"
     errPath = tmp & "q100_oneri_err.log"
     batPath = tmp & "q100_oneri.bat"
-    outXlsx = cartella & OUTPUT_NAME
 
     ' se il riepilogo e' aperto, chiudilo (altrimenti Python non puo' sovrascriverlo)
     Dim wb As Workbook
@@ -128,22 +135,62 @@ Private Sub Esegui(ricostruisci As Boolean)
         Exit Sub
     End If
 
-    ' OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi
-    Dim p() As String
+    ' OK|n_file|n_da_cache|n_righe|n_domande|n_duplicati|secondi|n_ignorati|file_ignorati
+    Dim p() As String, nomeOut As String, ignorati As String
     p = Split(Split(txt, vbCrLf)(0), "|")
+    nomeOut = Mid(outXlsx, InStrRev(outXlsx, "\") + 1)
+    nomeOut = Left(nomeOut, InStrRev(nomeOut, ".") - 1)
+    If UBound(p) >= 8 Then
+        If Val(p(7)) > 0 Then ignorati = vbCrLf & vbCrLf & "Ignorati perche' non sono file Dettaglio Oneri (" & _
+            p(7) & "):" & vbCrLf & Replace(p(8), ";", vbCrLf)
+    End If
     Dim wbOut As Workbook
     Set wbOut = Workbooks.Open(outXlsx)
     Application.StatusBar = "Creazione tabella pivot..."
-    CreaPivot wbOut
+    CreaPivot wbOut, nomeOut
     Application.StatusBar = False
     MsgBox "File elaborati: " & p(1) & " (da cache: " & p(2) & ")" & vbCrLf & _
            "Righe lette: " & Format(p(3), "#,##0") & vbCrLf & _
            "Domande uniche: " & Format(p(4), "#,##0") & vbCrLf & _
            "Duplicati tra file scartati: " & p(5) & vbCrLf & _
-           "Tempo Python: " & p(6) & " s" & _
-           IIf(CREA_CONSOLIDATO, vbCrLf & vbCrLf & "Consolidato: " & cartella & _
-               "_consolidato\Consolidato_Oneri_Quota100.csv", ""), vbInformation, "Oneri Quota 100"
+           "Tempo Python: " & p(6) & " s" & vbCrLf & vbCrLf & _
+           "Output: " & outXlsx & _
+           IIf(CREA_CONSOLIDATO, vbCrLf & "Consolidato: " & Left(outXlsx, InStrRev(outXlsx, "\")) & _
+               "_consolidato_" & nomeOut & "\" & nomeOut & "_consolidato.csv", "") & _
+           ignorati, vbInformation, nomeOut
 End Sub
+
+'------------------------------------------------------------------------------
+' Chiede nome e cartella del file di output con la finestra "Salva con nome".
+' Propone l'ultima scelta fatta per la stessa cartella di input (ricordata
+' nel registro con SaveSetting), altrimenti OUTPUT_NAME nella cartella input.
+' Restituisce "" se l'utente annulla.
+Private Function ChiediOutput(cartellaInput As String) As String
+    Dim proposta As Variant, scelta As Variant, fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    proposta = GetSetting("SIMP_Pensioni", "OneriQuota100_Output", LCase(cartellaInput), "")
+    If proposta = "" Then proposta = cartellaInput & OUTPUT_NAME
+
+    Do
+        scelta = Application.GetSaveAsFilename(InitialFileName:=proposta, _
+            FileFilter:="Cartella di lavoro Excel (*.xlsx), *.xlsx", _
+            Title:="Nome e posizione del file di output")
+        If VarType(scelta) = vbBoolean Then Exit Function   ' Annulla
+        If LCase(Right(scelta, 5)) <> ".xlsx" Then scelta = scelta & ".xlsx"
+        If LCase(Left(scelta, 4)) = "http" Then
+            MsgBox "Scegli una cartella locale o sincronizzata con OneDrive, non un indirizzo web.", vbExclamation
+        ElseIf fso.FileExists(scelta) Then
+            If MsgBox("Il file esiste gia' e verra' sostituito:" & vbCrLf & scelta & vbCrLf & vbCrLf & _
+                      "Continuare?", vbYesNo + vbQuestion) = vbYes Then Exit Do
+        Else
+            Exit Do
+        End If
+        proposta = scelta
+    Loop
+
+    SaveSetting "SIMP_Pensioni", "OneriQuota100_Output", LCase(cartellaInput), CStr(scelta)
+    ChiediOutput = CStr(scelta)
+End Function
 
 '------------------------------------------------------------------------------
 ' Crea il foglio "Pivot" con una tabella pivot sull'intero foglio Matrice:
@@ -151,7 +198,7 @@ End Sub
 '   righe:   Anno Domanda > Mese Domanda (mesi compressi)
 '   valori:  somma di N Domande, Onere Complessivo e di ogni Onere AAAA
 ' Il layout si puo' poi cambiare liberamente trascinando i campi.
-Private Sub CreaPivot(wb As Workbook)
+Private Sub CreaPivot(wb As Workbook, titolo As String)
     Dim wsM As Worksheet, wsP As Worksheet, rng As Range
     Dim pc As PivotCache, pt As PivotTable
     Dim c As Range, nome As Variant, inValori As Boolean
@@ -195,7 +242,7 @@ Private Sub CreaPivot(wb As Workbook)
     pt.PivotFields("Anno Domanda").ShowDetail = False   ' mesi compressi, si espandono con +
     On Error GoTo 0
 
-    wsP.Range("A1").Value = "Oneri Quota 100 - pivot sul foglio Matrice (duplicati esclusi)"
+    wsP.Range("A1").Value = titolo & " - pivot sul foglio Matrice (duplicati esclusi)"
     wsP.Range("A1").Font.Bold = True
     wsP.Activate
     Application.DisplayAlerts = False

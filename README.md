@@ -109,8 +109,12 @@ configurata.
 # Oneri Quota 100 - riepilogo cumulativo
 
 Elabora insieme tutti i file `Pensioni_QuotaCento_Dettaglio_Oneri_*.xls`
-(anche `.xlsx`/`.csv`, anche in sottocartelle) e produce
-`Riepilogo_Oneri_Quota100.xlsx` nella stessa cartella.
+(anche `.xlsx`/`.csv`, anche in sottocartelle) e produce un file Excel di
+output. La stessa macro serve per piu' monitoraggi con file dello stesso
+tracciato: chiede la cartella di input e poi, con "Salva con nome", **nome e
+posizione del file di output** (propone l'ultima scelta fatta per quella
+cartella). I file senza la colonna `Num Domanda` (es. output di altri
+monitoraggi salvati nella stessa cartella) vengono ignorati e segnalati.
 
 - `python/oneri_quota100.py` - lettura, deduplica, aggregazioni
 - `vba/OneriQuota100.bas` - macro `ElaboraOneriQuota100` (scegli la
@@ -148,7 +152,9 @@ modificati; i file nuovi vengono letti in parallelo. Test: 160.000 righe in
 5 file -> 4,6 s la prima volta, 1,2 s con la cache.
 
 File consolidato (`--consolidato`, attivo di default nella macro con
-`CREA_CONSOLIDATO = True`): `_consolidato\Consolidato_Oneri_Quota100.csv`
+`CREA_CONSOLIDATO = True`): accanto all'output, in
+`_consolidato_<nome>\<nome>_consolidato.csv` (dove `<nome>` e' il nome
+scelto per l'output)
 con tutte le righe e tutte le colonne, deduplicato, con la colonna `File`
 di provenienza. Separatore `;` e decimali `,` (si apre con doppio clic in
 Excel italiano o con Power Query). Accanto c'e' un `.parquet` molto piu'
