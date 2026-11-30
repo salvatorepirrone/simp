@@ -296,3 +296,32 @@ Dipendenze: `py -m pip install pandas pyarrow python-calamine openpyxl xlsxwrite
 (macro `InstallaDipendenzeConfronto`). `xlsxwriter` e' facoltativo: senza,
 l'Excel viene scritto con openpyxl, piu' lentamente ma con gli stessi formati.
 Test: 160.000 contro 154.000 domande in ~4,5 s.
+
+---
+
+# Accodamento dei fogli table1_x
+
+- `python/accoda_table1.py` - lettura (in parallelo), conversioni, matrice
+- `vba/AccodaTable1.bas` - macro `AccodaTable1` (modulo `modAccodaTable1`)
+
+La macro chiede i **file di origine** (selezione multipla) e nome/posizione
+dell'output. Ogni file ha i fogli `table1_1` ... `table1_n` (colonne ANNO,
+MESE, CODINDIVID, MATRICOLA, Q1, Q2, Q3, TC, TL, TD, DT_CESSZ,
+IMP_LIQUIDATO, IMP_IMPOSTA) e un foglio `table2_1` uguale in tutti i file.
+
+Output:
+
+- `table1`: **matrice aggregata** `file_origine | anno | imp_liquidato |
+  imp_imposta | anno_cessz | n_record`, una riga per combinazione
+  file / anno / anno di cessazione, importi sommati. L'accodamento di tutti i
+  record (~2 milioni) non entra in un foglio Excel (max 1.048.576 righe):
+  con `CREA_DETTAGLIO = True` i record vengono scritti anche in
+  `<output>_dettaglio.csv` (`;` e decimali `,`) e `.parquet`.
+- ANNO, IMP_LIQUIDATO, IMP_IMPOSTA convertiti in numero anche se salvati come
+  testo (anche `1.234,56`); `anno_cessz` = anno di DT_CESSZ (data Excel,
+  `gg/mm/aaaa`, `aaaa-mm-gg`, `aaaammgg`), vuoto se manca.
+- `table2`: `table2_1` del primo file; si verifica che sia uguale in tutti i
+  file (esito nel messaggio finale e nel foglio `Info`).
+- `Info`: per ogni file fogli letti, record, totali, confronto di `table2_1`.
+
+Test: 4 file, 15 fogli, 2.000.000 record -> ~25-30 s.
