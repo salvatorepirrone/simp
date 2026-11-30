@@ -34,9 +34,12 @@ Passi:
      (luglio 2026); nascita e sesso da moredi o, se mancano, dal codice
      fiscale. Le righe con data anteriore al 01/01/2026 vanno nel foglio
      "Requisito prima del 2026".
-     pop viene depurato dei duplicati (stesso codice fiscale): si tiene la
-     prima riga; tutte le righe dei CF ripetuti vanno nel foglio
-     "Duplicati pop" (Esito TENUTA/SCARTATA, Uguale alla tenuta SI/NO).
+     pop e moredi vengono depurati dei duplicati (stesso codice fiscale):
+     si tiene la riga con la fine del beneficio maggiore (pop: colonna di
+     cessazione, --col-fine-pop; moredi: Scadenza Onere, a parita' Data
+     Ultima Var); tutte le righe dei CF ripetuti vanno nei fogli
+     "Duplicati pop" / "Duplicati moredi" (Esito TENUTA/SCARTATA, Uguale
+     alla tenuta SI/NO).
      Le colonne di pop in formato "aaaa-mm" diventano date al giorno 1.
      Presenza = "Entrambi" / "Solo moredi" / "Solo pop" /
                 "Solo moredi - ID non decodificato" (ID assente nella
@@ -55,7 +58,7 @@ l'individuazione non va bene si possono forzare con:
 Output su stdout (letto dalla macro VBA AbbinaMorediPop.bas):
   OK|moredi_tot|moredi_filtrate|id_non_decodificati|id_con_piu_cf|pop_righe|
     entrambi|solo_moredi|solo_pop|cf_ripetuti_pop|righe_output|secondi|colonne|
-    righe_requisito_prima_2026|righe_senza_data_requisito
+    righe_requisito_prima_2026|righe_senza_data_requisito|righe_moredi_duplicate
   oppure  ERRORE|messaggio
 """
 import os
@@ -582,24 +585,59 @@ def aggiungi_requisito(m):
     return m
 
 
-def depura_pop(pop):
-    """Restituisce (righe dei CF duplicati per il foglio a parte, pop senza
-    duplicati, numero di righe scartate)."""
-    cf = pop['Codice Fiscale']
-    dup_mask = cf.duplicated(keep=False)
-    tenuta = ~cf.duplicated(keep='first')
-    dup = pop[dup_mask].copy()
-    campi = [c for c in pop.columns if c != 'Codice Fiscale']
+def a_data(s):
+    """Serie -> date (accetta date vere, gg/mm/aaaa, aaaa-mm-gg, aaaa-mm)."""
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return s
+    t = prepara_tipi(pd.DataFrame({'x': s}))['x']
+    if pd.api.types.is_datetime64_any_dtype(t):
+        return t
+    return pd.to_datetime(s, errors='coerce', dayfirst=True)
+
+
+def depura(df, col_fine, col_spareggio=None):
+    """Una riga per Codice Fiscale: si tiene quella con la data di fine del
+    beneficio (col_fine) maggiore; a parita' quella con col_spareggio
+    maggiore, poi la prima nell'ordine del file. Le date mancanti contano
+    come le piu' vecchie. Restituisce (righe dei CF ripetuti per il foglio a
+    parte, df senza duplicati, numero di righe scartate)."""
+    o = df.copy()
+    o['_pos'] = range(len(o))
+    o['_fine'] = a_data(df[col_fine]) if col_fine else pd.NaT
+    o['_spar'] = a_data(df[col_spareggio]) if col_spareggio else pd.NaT
+    o = o.sort_values(['Codice Fiscale', '_fine', '_spar', '_pos'],
+                      ascending=[True, False, False, True], na_position='last',
+                      kind='stable')
+    tenuta = ~o['Codice Fiscale'].duplicated(keep='first')
+    dup_mask = o['Codice Fiscale'].duplicated(keep=False)
+    campi = [c for c in df.columns if c != 'Codice Fiscale']
+    dup = o[dup_mask].copy()
     firma = dup[campi].astype(str).agg('|'.join, axis=1)
-    firma_tenuta = firma[tenuta[dup_mask]]
-    firma_tenuta.index = dup.loc[tenuta[dup_mask], 'Codice Fiscale'].values
-    dup.insert(0, 'Esito', tenuta[dup_mask].map({True: 'TENUTA', False: 'SCARTATA'}).values)
+    firma_tenuta = pd.Series(firma[tenuta[dup_mask]].values,
+                             index=dup.loc[tenuta[dup_mask], 'Codice Fiscale'].values)
+    esito = tenuta[dup_mask].map({True: 'TENUTA', False: 'SCARTATA'}).values
     uguale = firma.values == firma_tenuta.reindex(dup['Codice Fiscale'].values).values
+    dup.insert(0, 'Esito', esito)
     dup.insert(1, 'Uguale alla tenuta', ['' if e == 'TENUTA' else ('SI' if u else 'NO')
-                                         for e, u in zip(dup['Esito'], uguale)])
-    dup = dup[['Codice Fiscale', 'Esito', 'Uguale alla tenuta'] + campi]
-    dup = dup.sort_values('Codice Fiscale', kind='stable').reset_index(drop=True)
-    return dup, pop[tenuta].copy(), int((~tenuta).sum())
+                                         for e, u in zip(esito, uguale)])
+    dup = dup[['Codice Fiscale', 'Esito', 'Uguale alla tenuta'] + campi].reset_index(drop=True)
+    pulito = o[tenuta].sort_values('_pos')[df.columns]
+    return dup, pulito, int((~tenuta).sum())
+
+
+def trova_col_fine_pop(colonne, forzata):
+    """Colonna di pop con la data di fine (cessazione) del beneficio:
+    forzata, oppure per nome (cessaz/fine/scadenz), altrimenti la quarta
+    colonna di pop riportata (= colonna G dell'output)."""
+    if forzata:
+        forzata = forzata if forzata.startswith('pop.') else 'pop.' + forzata
+        if forzata not in colonne:
+            raise ValueError("colonna '%s' non trovata in pop" % forzata[4:])
+        return forzata
+    for c in colonne:
+        if re.search(r'cessaz|fine|scadenz', c.lower()):
+            return c
+    return colonne[3] if len(colonne) >= 4 else None
 
 
 # ----------------------------------------------------------------------------
@@ -788,6 +826,7 @@ def main():
     ap.add_argument('--col-id-dec')
     ap.add_argument('--col-cf-dec')
     ap.add_argument('--col-cf-pop')
+    ap.add_argument('--col-fine-pop')
     ap.add_argument('--anni', default='2026,2027')
     a = ap.parse_args()
     anni = [x.strip() for x in a.anni.split(',') if x.strip()]
@@ -821,11 +860,12 @@ def main():
     pop['Codice Fiscale'] = cf_pop
     pop = pop[pop['Codice Fiscale'] != '']
 
-    # duplicati in pop (stesso codice fiscale su piu' righe): si tiene la prima
-    # riga nell'ordine del file; tutte le righe dei CF ripetuti vanno nel
-    # foglio "Duplicati pop" con Esito TENUTA/SCARTATA e l'indicazione se la
-    # riga scartata e' identica a quella tenuta
-    dup_pop, pop, n_cf_rip_pop = depura_pop(pop)
+    # duplicati in pop (stesso codice fiscale su piu' righe): si tiene la riga
+    # con la fine del beneficio maggiore; tutte le righe dei CF ripetuti vanno
+    # nel foglio "Duplicati pop" (Esito TENUTA/SCARTATA, Uguale alla tenuta)
+    c_fine_pop = trova_col_fine_pop([c for c in pop.columns if c != 'Codice Fiscale'],
+                                    a.col_fine_pop)
+    dup_pop, pop, n_cf_rip_pop = depura(pop, c_fine_pop)
 
     mor_cols = [c for c in mor.columns
                 if c not in ['_id', 'Codice Fiscale'] + ESCLUDI_MOREDI]
@@ -833,6 +873,11 @@ def main():
         columns={c: 'moredi.' + c for c in mor_cols})
     con_cf = mor_out[mor_out['Codice Fiscale'] != '']
     senza_cf = mor_out[mor_out['Codice Fiscale'] == '']
+    # duplicati in moredi (stessa persona con piu' domande o piu' ID): stessa
+    # regola, fine del beneficio = Scadenza Onere, a parita' Data Ultima Var
+    dup_mor, con_cf, n_dup_mor = depura(
+        con_cf, 'moredi.Scadenza Onere' if 'moredi.Scadenza Onere' in con_cf else None,
+        'moredi.Data Ultima Var' if 'moredi.Data Ultima Var' in con_cf else None)
 
     m = con_cf.merge(pop, on='Codice Fiscale', how='outer', indicator=True)
     m['Presenza'] = m['_merge'].map({'both': 'Entrambi', 'left_only': 'Solo moredi',
@@ -859,19 +904,21 @@ def main():
     if len(m) - n_prima > MAX_RIGHE_XLSX:
         raise RuntimeError('%d righe: troppe per un foglio Excel' % len(m))
     scrivi_xlsx({'Abbinamento': m[~prima], FOGLIO_PRIMA: m[prima],
-                 'Duplicati pop': prepara_tipi(dup_pop)}, a.output)
+                 'Duplicati pop': prepara_tipi(dup_pop),
+                 'Duplicati moredi': prepara_tipi(dup_mor)}, a.output)
 
     conta = m['Presenza'].value_counts()
     colonne = 'decodifica, fogli usati: %s' % '; '.join(fogli_usati)
     if fogli_scartati:
         colonne += ' - fogli ignorati (senza ID/CF): %s' % ', '.join(fogli_scartati)
-    colonne += ' - CF pop=%s' % c_cf_pop
+    colonne += ' - CF pop=%s - fine beneficio pop (duplicati)=%s' % (
+        c_cf_pop, c_fine_pop[4:] if c_fine_pop else 'non trovata')
     print('OK|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.1f|%s' % (
         n_mor_tot, len(mor), n_non_dec, len(id_multi), n_pop,
         conta.get('Entrambi', 0),
         conta.get('Solo moredi', 0) + conta.get('Solo moredi - ID non decodificato', 0),
         conta.get('Solo pop', 0), n_cf_rip_pop, len(m), time.time() - t0, colonne)
-        + '|%d|%d' % (n_prima, n_senza_req))
+        + '|%d|%d|%d' % (n_prima, n_senza_req, n_dup_mor))
 
 
 if __name__ == '__main__':

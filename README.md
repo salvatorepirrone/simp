@@ -201,10 +201,19 @@ Output, foglio `Abbinamento` (filtri attivi):
   requisito contributivo di 20 anni si assume posseduto.
 - le righe con data requisito **anteriore al 01/01/2026** vanno nel foglio
   `Requisito prima del 2026` (stesse colonne)
-- **duplicati in pop** (stesso codice fiscale su piu' righe): pop viene
-  depurato tenendo la prima riga nell'ordine del file; tutte le righe dei
-  codici fiscali ripetuti vanno nel foglio `Duplicati pop`, con `Esito`
-  (TENUTA/SCARTATA) e `Uguale alla tenuta` (SI/NO)
+- **duplicati** (stesso codice fiscale su piu' righe), sia in pop sia in
+  moredi: per ogni codice fiscale si tiene la riga con la **fine del
+  beneficio maggiore**:
+  - pop: colonna di cessazione (riconosciuta dal nome: cessaz/fine/scadenz;
+    altrimenti la colonna che finisce in G; si forza con `COL_FINE_POP`)
+  - moredi (stessa persona con piu' domande o piu' ID): `Scadenza Onere`,
+    a parita' `Data Ultima Var`
+  - a parita' anche di queste, la prima riga nel file; date mancanti = le
+    piu' vecchie
+  - tutte le righe dei codici fiscali ripetuti vanno nei fogli
+    `Duplicati pop` / `Duplicati moredi`, con `Esito` (TENUTA/SCARTATA) e
+    `Uguale alla tenuta` (SI/NO); nei fogli principali ogni codice fiscale
+    compare una sola volta
 - le colonne di pop in formato `aaaa-mm` (anno, trattino, mese) diventano
   date al giorno 1 del mese (es. `2023-05` -> 01/05/2023)
 - formule aggiunte dalla macro VBA sul foglio `Abbinamento` (poi il file

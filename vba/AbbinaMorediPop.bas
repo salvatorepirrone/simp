@@ -54,6 +54,10 @@ Private Const ANNI_FILTRO As String = "2026,2027"  ' Onere <anno> > 0 su almeno 
 Private Const COL_ID_DECODIFICA As String = ""
 Private Const COL_CF_DECODIFICA As String = ""
 Private Const COL_CF_POP As String = ""
+' Colonna di pop con la data di fine (cessazione) del beneficio, usata per
+' scegliere quale riga tenere tra i duplicati ("" = automatico: nome che
+' contiene cessaz/fine/scadenz, altrimenti la colonna che finisce in G)
+Private Const COL_FINE_POP As String = ""
 Private Const TIMEOUT_SEC As Long = 1800
 Private Const REG_APP As String = "SIMP_Pensioni"
 Private Const REG_SEZ As String = "AbbinaMorediPop"
@@ -97,6 +101,7 @@ Sub AbbinaMorediPop()
     If COL_ID_DECODIFICA <> "" Then opz = opz & " --col-id-dec """ & COL_ID_DECODIFICA & """"
     If COL_CF_DECODIFICA <> "" Then opz = opz & " --col-cf-dec """ & COL_CF_DECODIFICA & """"
     If COL_CF_POP <> "" Then opz = opz & " --col-cf-pop """ & COL_CF_POP & """"
+    If COL_FINE_POP <> "" Then opz = opz & " --col-fine-pop """ & COL_FINE_POP & """"
 
     Dim f As Integer
     f = FreeFile
@@ -129,7 +134,8 @@ Sub AbbinaMorediPop()
     '  0 OK | 1 moredi_tot | 2 moredi_filtrate | 3 id_non_decodificati |
     '  4 id_con_piu_cf | 5 pop_righe | 6 entrambi | 7 solo_moredi |
     '  8 solo_pop | 9 cf_ripetuti_pop | 10 righe_output | 11 secondi | 12 dettaglio |
-    ' 13 righe_requisito_prima_2026 | 14 righe_senza_data_requisito
+    ' 13 righe_requisito_prima_2026 | 14 righe_senza_data_requisito |
+    ' 15 righe_moredi_duplicate
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
     Dim wbOut As Workbook, esitoFormule As String
@@ -150,8 +156,11 @@ Sub AbbinaMorediPop()
           " con onere " & Replace(ANNI_FILTRO, ",", " o ") & " > 0" & vbCrLf
     msg = msg & "   ID non presenti nella decodifica: " & N(Campo(p, 3)) & vbCrLf
     msg = msg & "   ID con piu' codici fiscali (tenuto il primo): " & N(Campo(p, 4)) & vbCrLf
+    msg = msg & "   righe con codice fiscale ripetuto, scartate: " & N(Campo(p, 15)) & _
+          " (vedi foglio ""Duplicati moredi"")" & vbCrLf
     msg = msg & "POP: " & N(Campo(p, 5)) & " righe, di cui duplicate e scartate: " & N(Campo(p, 9)) & _
-          " (vedi foglio ""Duplicati pop"")" & vbCrLf & vbCrLf
+          " (vedi foglio ""Duplicati pop"")" & vbCrLf
+    msg = msg & "   (per ogni codice fiscale si tiene la riga con la fine del beneficio maggiore)" & vbCrLf & vbCrLf
     msg = msg & "Presenza:" & vbCrLf
     msg = msg & "   Entrambi: " & N(Campo(p, 6)) & vbCrLf
     msg = msg & "   Solo moredi: " & N(Campo(p, 7)) & " (di cui ID non decodificati: " & N(Campo(p, 3)) & ")" & vbCrLf
