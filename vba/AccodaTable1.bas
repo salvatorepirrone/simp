@@ -15,13 +15,20 @@ Attribute VB_Name = "modAccodaTable1"
 ' IMP_IMPOSTA) e un foglio table2_1 uguale in tutti i file.
 '
 ' Output:
-'   table1  matrice aggregata: file_origine | anno | imp_liquidato |
-'           imp_imposta | anno_cessz | n_record (una riga per combinazione
-'           file / anno / anno di cessazione; importi sommati). L'elenco
-'           completo dei record (~2 milioni) non entra in un foglio Excel:
-'           con CREA_DETTAGLIO = True viene scritto a parte in CSV/Parquet.
+'   table1  matrice aggregata: file_origine | anno | mese | imp_liquidato |
+'           imp_imposta | anno_cessz | n_record | beneficiari (una riga per
+'           combinazione file / anno / mese / anno di cessazione; importi
+'           sommati; n_record = record dopo la depurazione dai duplicati,
+'           beneficiari = quelli con IMP_LIQUIDATO > 0). L'elenco completo dei
+'           record non entra in un foglio Excel: con CREA_DETTAGLIO = True
+'           viene scritto a parte in CSV/Parquet.
 '   table2  table2_1 del primo file (si verifica che sia uguale negli altri)
-'   Info    per ogni file: fogli letti, record, totali, confronto table2_1
+'   Info    per ogni file: fogli letti, record letti, duplicati scartati,
+'           record depurati, beneficiari, totali, confronto table2_1
+'   Duplicati  righe dei CODINDIVID ripetuti nello stesso file (TENUTA/
+'           SCARTATA); se piu' di 200.000 vanno in <output>_duplicati.csv
+' Duplicati: stesso CODINDIVID nello stesso file; si tiene la prima riga
+' nell'ordine dei fogli table1_1, table1_2, ... e delle righe.
 '
 ' PREREQUISITI:
 '   py -m pip install pandas pyarrow python-calamine openpyxl xlsxwriter
@@ -132,14 +139,22 @@ Sub AccodaTable1()
     ' Risposta di Python (indici dell'array p dopo lo Split):
     '  0 OK | 1 n_file | 2 n_fogli | 3 n_record | 4 righe_matrice |
     '  5 table2_uguali | 6 secondi | 7 tot_liquidato | 8 tot_imposta |
-    '  9 record_anno_non_numerico
+    '  9 record_anno_non_numerico | 10 n_letti | 11 n_scartati |
+    ' 12 n_beneficiari | 13 n_scartati_con_importi_diversi
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
     Workbooks.Open outXlsx
 
     Dim msg As String
     msg = "File elaborati: " & N(Campo(p, 1)) & " (fogli table1_x: " & N(Campo(p, 2)) & ")" & vbCrLf
-    msg = msg & "Record accodati: " & N(Campo(p, 3)) & vbCrLf
+    msg = msg & "Record letti: " & N(Campo(p, 10)) & vbCrLf
+    msg = msg & "Duplicati scartati (stesso CODINDIVID nello stesso file): " & N(Campo(p, 11))
+    If Val(Campo(p, 13)) > 0 Then
+        msg = msg & vbCrLf & "   ATTENZIONE: di cui con importi diversi dalla riga tenuta: " & N(Campo(p, 13))
+    End If
+    msg = msg & vbCrLf
+    msg = msg & "Record dopo la depurazione: " & N(Campo(p, 3)) & vbCrLf
+    msg = msg & "Beneficiari (IMP_LIQUIDATO > 0): " & N(Campo(p, 12)) & vbCrLf
     msg = msg & "Righe della matrice table1: " & N(Campo(p, 4)) & vbCrLf & vbCrLf
     msg = msg & "Totale IMP_LIQUIDATO: " & N(Campo(p, 7)) & vbCrLf
     msg = msg & "Totale IMP_IMPOSTA: " & N(Campo(p, 8)) & vbCrLf

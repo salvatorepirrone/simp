@@ -311,9 +311,17 @@ IMP_LIQUIDATO, IMP_IMPOSTA) e un foglio `table2_1` uguale in tutti i file.
 
 Output:
 
-- `table1`: **matrice aggregata** `file_origine | anno | imp_liquidato |
-  imp_imposta | anno_cessz | n_record`, una riga per combinazione
-  file / anno / anno di cessazione, importi sommati. L'accodamento di tutti i
+- `table1`: **matrice aggregata** `file_origine | anno | mese | imp_liquidato |
+  imp_imposta | anno_cessz | n_record | beneficiari`, una riga per
+  combinazione file / anno / mese / anno di cessazione, importi sommati;
+  `n_record` = record dopo la depurazione dai duplicati, `beneficiari` =
+  record con IMP_LIQUIDATO > 0.
+- **duplicati**: stesso CODINDIVID nello stesso file (anche su fogli diversi);
+  si tiene la prima riga (ordine dei fogli table1_1, table1_2, ... e delle
+  righe). Foglio `Duplicati` con tutte le righe dei codici ripetuti (Esito
+  TENUTA/SCARTATA, Importi uguali alla tenuta SI/NO, foglio e riga); oltre
+  200.000 righe vanno in `<output>_duplicati.csv`. Le righe con CODINDIVID
+  vuoto non si possono confrontare e restano tutte. L'accodamento di tutti i
   record (~2 milioni) non entra in un foglio Excel (max 1.048.576 righe):
   con `CREA_DETTAGLIO = True` i record vengono scritti anche in
   `<output>_dettaglio.csv` (`;` e decimali `,`) e `.parquet`.
@@ -328,6 +336,8 @@ Output:
   `py -m pip install -U python-calamine` (macro `InstallaDipendenzeAccoda`).
 - `table2`: `table2_1` del primo file; si verifica che sia uguale in tutti i
   file (esito nel messaggio finale e nel foglio `Info`).
-- `Info`: per ogni file fogli letti, record, totali, confronto di `table2_1`.
+- `Info`: per ogni file fogli letti, record letti, duplicati scartati (e
+  quanti con importi diversi dalla riga tenuta), record depurati,
+  beneficiari, totali, confronto di `table2_1`, lettore usato.
 
 Test: 4 file, 15 fogli, 2.000.000 record -> ~25-30 s.

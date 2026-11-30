@@ -18,16 +18,26 @@ Ogni file di origine contiene:
 Output:
   table1  matrice aggregata (l'accodamento di tutti i record, ~2 milioni di
           righe, non entrerebbe in un foglio Excel: max 1.048.576 righe):
-            file_origine | anno | imp_liquidato | imp_imposta | anno_cessz | n_record
-          una riga per ogni combinazione file_origine / anno / anno_cessz,
+            file_origine | anno | mese | imp_liquidato | imp_imposta |
+            anno_cessz | n_record | beneficiari
+          (n_record = record dopo la depurazione dai duplicati; beneficiari =
+          quelli con IMP_LIQUIDATO > 0)
+          una riga per ogni combinazione file_origine / anno / mese / anno_cessz,
           importi sommati (anno_cessz vuoto se DT_CESSZ manca).
           anno_cessz = primi 4 caratteri di DT_CESSZ (testo aaaammgg).
-          ANNO, IMP_LIQUIDATO, IMP_IMPOSTA convertiti in numero anche se
+          ANNO, MESE, IMP_LIQUIDATO, IMP_IMPOSTA convertiti in numero anche se
           memorizzati come testo (anche in formato italiano 1.234,56).
   table2  contenuto di table2_1 del primo file; si verifica che sia uguale
           in tutti i file (le differenze sono segnalate nel foglio Info)
-  Info    per ogni file: fogli table1_x letti, record, totali, esito del
+  Info    per ogni file: fogli table1_x letti, record letti, duplicati
+          scartati, record dopo la depurazione, beneficiari, totali, esito del
           confronto di table2_1
+  Duplicati  tutte le righe dei CODINDIVID ripetuti nello stesso file
+          (Esito TENUTA/SCARTATA, Importi uguali alla tenuta SI/NO, foglio e
+          riga di origine); oltre 200.000 righe vanno in <output>_duplicati.csv
+
+Duplicati: stesso CODINDIVID nello stesso file (anche su fogli table1_x
+diversi); si tiene la prima riga nell'ordine dei fogli e delle righe.
 
 Con --dettaglio scrive anche tutti i record accodati (file_origine, anno,
 imp_liquidato, imp_imposta, anno_cessz) accanto all'output:
@@ -40,8 +50,9 @@ di riserva che legge direttamente l'XML del file (piu' lento). Il foglio Info
 indica il lettore usato per ogni file.
 
 Output su stdout (letto dalla macro VBA):
-  OK|n_file|n_fogli|n_record|righe_matrice|table2_uguali(SI/NO)|secondi|
-    tot_liquidato|tot_imposta|record_anno_non_numerico
+  OK|n_file|n_fogli|n_record_depurati|righe_matrice|table2_uguali(SI/NO)|secondi|
+    tot_liquidato|tot_imposta|record_anno_non_numerico|n_letti|n_scartati|
+    n_beneficiari|n_scartati_con_importi_diversi
   oppure  ERRORE|messaggio
 """
 import os
@@ -56,9 +67,10 @@ import pandas as pd
 
 RE_TABLE1 = re.compile(r'^table1_(\d+)$', re.IGNORECASE)
 NOME_TABLE2 = 'table2_1'
-CAMPI = {'anno': 'ANNO', 'dt_cessz': 'DT_CESSZ',
+CAMPI = {'codindivid': 'CODINDIVID', 'anno': 'ANNO', 'mese': 'MESE', 'dt_cessz': 'DT_CESSZ',
          'imp_liquidato': 'IMP_LIQUIDATO', 'imp_imposta': 'IMP_IMPOSTA'}
 MAX_RIGHE_XLSX = 1_048_575
+MAX_DUPLICATI_XLSX = 200_000      # oltre: duplicati in <output>_duplicati.csv
 
 
 def _chiave(nome):
@@ -238,21 +250,57 @@ def _leggi_file(path, motore):
         dati = righe[h + 1:]
         df = pd.DataFrame({campo: [r[p] if p < len(r) else None for r in dati]
                            for campo, p in pos.items()})
+        df['foglio'] = f
+        df['riga'] = range(h + 2, h + 2 + len(df))      # riga Excel, per i controlli
         # righe completamente vuote (in fondo al foglio)
-        vuote = df.replace('', None).isna().all(axis=1)
+        vuote = df[list(CAMPI)].replace('', None).isna().all(axis=1)
         df = df[~vuote]
         parti.append(df)
         info_fogli.append((f, len(df)))
 
-    df = pd.concat(parti, ignore_index=True) if parti else pd.DataFrame(columns=list(CAMPI))
+    df = pd.concat(parti, ignore_index=True) if parti else \
+        pd.DataFrame(columns=list(CAMPI) + ['foglio', 'riga'])
     out = pd.DataFrame({
         'file_origine': nome_file,
+        'foglio': df['foglio'],
+        'riga': df['riga'],
+        'codindivid': df['codindivid'].map(_norm_cella).map(
+            lambda v: '' if v is None else str(v).strip()),
         'anno': a_numero(df['anno']).round().astype('Int64'),
+        'mese': a_numero(df['mese']).round().astype('Int64'),
         'imp_liquidato': a_numero(df['imp_liquidato']).fillna(0.0),
         'imp_imposta': a_numero(df['imp_imposta']).fillna(0.0),
         'anno_cessz': anno_cessazione(df['dt_cessz']),
     })
     n_anno_nn = int(out['anno'].isna().sum())
+    n_letti = len(out)
+
+    # --- duplicati: stesso CODINDIVID nello stesso file (anche su fogli
+    # table1_x diversi). Si tiene la prima riga (ordine dei fogli e delle
+    # righe); tutte le righe dei CODINDIVID ripetuti vanno nel foglio
+    # Duplicati. Le righe con CODINDIVID vuoto non si possono confrontare e
+    # restano tutte.
+    cod = out['codindivid']
+    valido = cod != ''
+    ripetuto = cod.duplicated(keep=False) & valido
+    tenuta = ~(cod.duplicated(keep='first') & valido)
+    dup = out[ripetuto].copy()
+    if len(dup):
+        firma = (dup['anno'].astype(str) + '|' + dup['mese'].astype(str) + '|' + dup['imp_liquidato'].round(2).astype(str) + '|'
+                 + dup['imp_imposta'].round(2).astype(str) + '|' + dup['anno_cessz'].astype(str))
+        prima = firma[tenuta[ripetuto]]
+        firma_tenuta = pd.Series(prima.values, index=dup.loc[prima.index, 'codindivid'].values)
+        uguale = firma.values == firma_tenuta.reindex(dup['codindivid'].values).values
+        dup.insert(2, 'Esito', ['TENUTA' if t else 'SCARTATA' for t in tenuta[ripetuto]])
+        dup.insert(3, 'Importi uguali alla tenuta',
+                   ['' if e == 'TENUTA' else ('SI' if u else 'NO')
+                    for e, u in zip(dup['Esito'], uguale)])
+        n_diversi = int(((dup['Esito'] == 'SCARTATA') & (dup['Importi uguali alla tenuta'] == 'NO')).sum())
+    else:
+        n_diversi = 0
+    n_scartati = int((~tenuta).sum())
+    n_cod_vuoto = int((~valido).sum())
+    out = out[tenuta]
 
     table2 = None
     for f in fogli:
@@ -260,7 +308,9 @@ def _leggi_file(path, motore):
             table2 = [[_norm_cella(v) for v in r] for r in leggi(f)]
             break
     return {'file': nome_file, 'percorso': path, 'dati': out, 'fogli': info_fogli,
-            'table2': table2, 'anno_non_numerico': n_anno_nn, 'lettore': motore}
+            'table2': table2, 'anno_non_numerico': n_anno_nn, 'lettore': motore,
+            'duplicati': dup, 'letti': n_letti, 'scartati': n_scartati,
+            'diversi': n_diversi, 'cod_vuoto': n_cod_vuoto}
 
 
 def _norm_cella(v):
@@ -376,14 +426,31 @@ def main():
 
     # --- table1: accodamento e matrice aggregata
     tutti = pd.concat([r['dati'] for r in ris], ignore_index=True)
-    n_record = len(tutti)
-    matrice = (tutti.groupby(['file_origine', 'anno', 'anno_cessz'], dropna=False, sort=True)
+    n_record = len(tutti)                                 # dopo la depurazione
+    n_letti = sum(r['letti'] for r in ris)
+    n_scartati = sum(r['scartati'] for r in ris)
+    n_diversi = sum(r['diversi'] for r in ris)
+    tutti['_benef'] = (tutti['imp_liquidato'] > 0).astype(int)
+    matrice = (tutti.groupby(['file_origine', 'anno', 'mese', 'anno_cessz'], dropna=False, sort=True)
                .agg(imp_liquidato=('imp_liquidato', 'sum'),
                     imp_imposta=('imp_imposta', 'sum'),
-                    n_record=('imp_liquidato', 'size'))
+                    n_record=('imp_liquidato', 'size'),
+                    beneficiari=('_benef', 'sum'))
                .reset_index())
-    matrice = matrice[['file_origine', 'anno', 'imp_liquidato', 'imp_imposta',
-                       'anno_cessz', 'n_record']]
+    matrice = matrice[['file_origine', 'anno', 'mese', 'imp_liquidato', 'imp_imposta',
+                       'anno_cessz', 'n_record', 'beneficiari']]
+    n_benef = int(tutti['_benef'].sum())
+    tutti = tutti.drop(columns='_benef')
+
+    duplicati = pd.concat([r['duplicati'] for r in ris], ignore_index=True)
+    nota_dup = ''
+    if len(duplicati) > MAX_DUPLICATI_XLSX:
+        # troppe righe per un foglio leggero: si scrivono in un CSV accanto all'output
+        csv_dup = os.path.splitext(a.output)[0] + '_duplicati.csv'
+        duplicati.to_csv(csv_dup, sep=';', decimal=',', index=False, encoding='utf-8-sig')
+        nota_dup = ('%d righe di duplicati: troppe per il foglio, sono nel file %s'
+                    % (len(duplicati), os.path.basename(csv_dup)))
+        duplicati = pd.DataFrame({'Nota': [nota_dup]})
     if len(matrice) > MAX_RIGHE_XLSX:
         raise RuntimeError('matrice di %d righe: troppe per Excel' % len(matrice))
 
@@ -402,36 +469,47 @@ def main():
     # --- Info
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
             ['File di origine', len(ris)],
-            ['Record accodati', n_record],
+            ['Record letti', n_letti],
+            ['Duplicati scartati (stesso CODINDIVID nello stesso file)', n_scartati],
+            ['  di cui con importi diversi dalla riga tenuta', n_diversi],
+            ['Record dopo la depurazione', n_record],
+            ['Beneficiari (record con IMP_LIQUIDATO > 0)', n_benef],
             ['Righe della matrice table1', len(matrice)],
             ['table2 uguale in tutti i file', 'SI' if uguali else 'NO'],
             ['table2 copiata da', ris[0]['file']],
+            [nota_dup] if nota_dup else [],
             [],
-            ['File', 'Fogli table1_x', 'Record', 'IMP_LIQUIDATO', 'IMP_IMPOSTA',
+            ['File', 'Fogli table1_x', 'Record letti', 'Duplicati scartati',
+             'di cui importi diversi', 'CODINDIVID vuoto', 'Record dopo depurazione',
+             'Beneficiari', 'IMP_LIQUIDATO', 'IMP_IMPOSTA',
              'ANNO non numerico', 'table2_1 rispetto al primo file', 'Dettaglio fogli',
              'Lettore']]
     for r, e in zip(ris, esiti):
         d = r['dati']
-        info.append([r['file'], len(r['fogli']), len(d), float(d['imp_liquidato'].sum()),
+        info.append([r['file'], len(r['fogli']), r['letti'], r['scartati'], r['diversi'],
+                     r['cod_vuoto'], len(d), int((d['imp_liquidato'] > 0).sum()),
+                     float(d['imp_liquidato'].sum()),
                      float(d['imp_imposta'].sum()), r['anno_non_numerico'], e,
                      ', '.join('%s=%d' % f for f in r['fogli']), r['lettore']])
 
     formati = {'imp_liquidato': '#,##0.00', 'imp_imposta': '#,##0.00',
-               'anno': '0', 'anno_cessz': '0', 'n_record': '#,##0'}
+               'anno': '0', 'mese': '0', 'anno_cessz': '0', 'n_record': '#,##0', 'beneficiari': '#,##0',
+               'riga': '0'}
     scrivi_xlsx([('table1', matrice, formati),
                  ('table2', rif or [['table2_1 non presente nel primo file']], {}),
-                 ('Info', info, {})], a.output)
+                 ('Info', info, {}),
+                 ('Duplicati', duplicati, formati)], a.output)
 
     if a.dettaglio:
         base = os.path.splitext(a.output)[0] + '_dettaglio'
         tutti.to_parquet(base + '.parquet', index=False)
         tutti.to_csv(base + '.csv', sep=';', decimal=',', index=False, encoding='utf-8-sig')
 
-    print('OK|%d|%d|%d|%d|%s|%.1f|%.2f|%.2f|%d' % (
+    print('OK|%d|%d|%d|%d|%s|%.1f|%.2f|%.2f|%d|%d|%d|%d|%d' % (
         len(ris), sum(len(r['fogli']) for r in ris), n_record, len(matrice),
         'SI' if uguali else 'NO', time.time() - t0,
         tutti['imp_liquidato'].sum(), tutti['imp_imposta'].sum(),
-        sum(r['anno_non_numerico'] for r in ris)))
+        sum(r['anno_non_numerico'] for r in ris), n_letti, n_scartati, n_benef, n_diversi))
 
 
 if __name__ == '__main__':
