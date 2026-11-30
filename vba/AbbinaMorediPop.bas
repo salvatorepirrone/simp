@@ -29,7 +29,8 @@ Attribute VB_Name = "modAbbinaMorediPop"
 '   "Requisito prima del 2026" (stesse colonne).
 '   Dopo l'apertura la macro aggiunge al foglio "Abbinamento" le formule
 '   (vedi AggiungiFormuleBeneficio): AW mesi 2026, AX beneficio mensile,
-'   AY:BE mesi 2027-2033, BF:BM onere 2026-2033; poi salva il file.
+'   AY:BE mesi 2027-2033, BF:BL onere 2026-2032 (per i soli moredi = AF:AL);
+'   poi salva il file.
 '   (esclusi: da pop il CF e onere1; da moredi Id Univoco, Patronato, Ufficio,
 '   Regione, Provincia, Sede, Fonte, Descrizione Prodotto)
 '   date dd/mm/aaaa, oneri con separatore delle migliaia e senza decimali
@@ -162,7 +163,9 @@ End Sub
 '   AW       mesi di fruizione nel 2026
 '   AX       beneficio mensile = onere (H) / mesi 2026 (AW)
 '   AY:BE    mesi di fruizione 2027 ... 2033
-'   BF:BM    onere 2026 ... 2033 = beneficio mensile (AX) x mesi dell'anno
+'   BF:BL    onere 2026 ... 2032 = beneficio mensile (AX) x mesi dell'anno;
+'            per i soggetti solo su moredi (Presenza, col. B, che inizia con
+'            "Solo moredi") si riporta invece l'onere di moredi: BF=AF ... BL=AL
 ' Fine fruizione = la minore tra data requisito vecchiaia (C) e data di
 ' cessazione del beneficio (G); se cade il giorno 1 di un mese, quel mese non
 ' si conta. Mesi nell'anno A:
@@ -174,7 +177,9 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
     Const COL_CESS As String = "G"       ' data cessazione beneficio
     Const COL_ONERE As String = "H"      ' onere 2026
     Const ANNO_INIZIO As Integer = 2026
-    Const N_ANNI As Integer = 8          ' 2026..2033
+    Const N_ANNI As Integer = 8          ' mesi: 2026..2033 (AW, AY..BE)
+    Const N_ONERI As Integer = 7         ' oneri: 2026..2032 (BF..BL)
+    Const COL_ONERE_MOREDI As String = "AF"   ' moredi.Onere 2026 (AF..AL = 2026..2032)
 
     Dim ultima As Long
     ultima = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
@@ -189,13 +194,13 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
     End If
 
     ' colonne dei mesi: AW per il 2026, poi AY..BE per 2027..2033
-    ' colonne degli oneri: BF..BM per 2026..2033
-    Dim colMesi(1 To 8) As Long, colOnere(1 To 8) As Long, k As Integer
+    ' colonne degli oneri: BF..BL per 2026..2032
+    Dim colMesi(1 To 8) As Long, colOnere(1 To 7) As Long, k As Integer
     colMesi(1) = ws.Range("AW1").Column
     For k = 2 To N_ANNI
         colMesi(k) = ws.Range("AY1").Column + (k - 2)
     Next k
-    For k = 1 To N_ANNI
+    For k = 1 To N_ONERI
         colOnere(k) = ws.Range("BF1").Column + (k - 1)
     Next k
 
@@ -220,33 +225,48 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
         .NumberFormat = "#,##0"
     End With
 
-    Dim letMesi As String
-    For k = 1 To N_ANNI
+    ' oneri: calcolati (AX x mesi) oppure, per i soli soggetti su moredi e non
+    ' su pop, presi dalle colonne dell'onere di moredi (AF..AL)
+    Dim letMesi As String, letMoredi As String, colMor As Long
+    colMor = ws.Range(COL_ONERE_MOREDI & "1").Column
+    For k = 1 To N_ONERI
         anno = ANNO_INIZIO + k - 1
         ws.Cells(1, colOnere(k)).Value = "Onere " & anno & " calcolato"
         letMesi = Split(ws.Cells(1, colMesi(k)).Address(True, False), "$")(0)
+        letMoredi = Split(ws.Cells(1, colMor + k - 1).Address(True, False), "$")(0)
         With ws.Range(ws.Cells(2, colOnere(k)), ws.Cells(ultima, colOnere(k)))
-            .Formula = "=$AX2*" & letMesi & "2"
+            .Formula = "=IF(LEFT($B2,11)=""Solo moredi""," & letMoredi & "2,$AX2*" & letMesi & "2)"
             .NumberFormat = "#,##0"
         End With
     Next k
 
     ' intestazioni come le altre, filtro esteso alle nuove colonne
     ws.Range("A1").Copy
-    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ANNI))).PasteSpecial xlPasteFormats
+    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ONERI))).PasteSpecial xlPasteFormats
     Application.CutCopyMode = False
-    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ANNI))).ColumnWidth = 13
+    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ONERI))).ColumnWidth = 13
     If ws.AutoFilterMode Then ws.AutoFilterMode = False
-    ws.Range(ws.Cells(1, 1), ws.Cells(ultima, colOnere(N_ANNI))).AutoFilter
+    ws.Range(ws.Cells(1, 1), ws.Cells(ultima, colOnere(N_ONERI))).AutoFilter
 
     Application.Calculation = xlCalculationAutomatic
     Application.ScreenUpdating = True
     ws.Activate
     ws.Range("A1").Select
 
+    ' controllo: le colonne AF..AL devono essere gli oneri 2026..2032 di moredi
+    Dim avviso As String, hIni As String, hFin As String
+    hIni = ws.Cells(1, colMor).Value
+    hFin = ws.Cells(1, colMor + N_ONERI - 1).Value
+    If InStr(hIni, CStr(ANNO_INIZIO)) = 0 Or InStr(hFin, CStr(ANNO_INIZIO + N_ONERI - 1)) = 0 Then
+        avviso = vbCrLf & "ATTENZIONE: per i soli moredi BF:BL riprendono AF:AL, ma AF=""" & hIni & _
+                 """ e AL=""" & hFin & """ non sembrano gli oneri " & ANNO_INIZIO & "-" & _
+                 (ANNO_INIZIO + N_ONERI - 1) & ": verificare."
+    End If
+
     AggiungiFormuleBeneficio = "Formule beneficio inserite su " & Format(ultima - 1, "#,##0") & _
-        " righe (AW:BM). Colonne usate: C=""" & ws.Range(COL_REQ & "1").Value & _
-        """, G=""" & ws.Range(COL_CESS & "1").Value & """, H=""" & ws.Range(COL_ONERE & "1").Value & """"
+        " righe (AW:BL). Colonne usate: C=""" & ws.Range(COL_REQ & "1").Value & _
+        """, G=""" & ws.Range(COL_CESS & "1").Value & """, H=""" & ws.Range(COL_ONERE & "1").Value & _
+        """; solo moredi: BF:BL = AF:AL (""" & hIni & " ... " & hFin & ")" & avviso
 End Function
 
 ' Dimentica il percorso dello script ricordato (utile se lo sposti)

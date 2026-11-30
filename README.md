@@ -209,7 +209,11 @@ Output, foglio `Abbinamento` (filtri attivi):
     `=MAX(0,MIN(12,(YEAR(fine)-2026)*12+MONTH(fine)-IF(DAY(fine)=1,1,0)))`
   - `AX` beneficio mensile = onere (col. H) / mesi 2026 (0 se i mesi sono 0)
   - `AY:BE` mesi di fruizione 2027 ... 2033 (stessa formula)
-  - `BF:BM` onere 2026 ... 2033 = `AX` x mesi dell'anno (BF usa AW, BG usa AY, ...)
+  - `BF:BL` onere 2026 ... 2032 = `AX` x mesi dell'anno (BF usa AW, BG usa AY, ...);
+    per i soggetti **solo su moredi** (Presenza che inizia con "Solo moredi",
+    compresi gli ID non decodificati) si riportano invece gli oneri di moredi:
+    `BF`=`AF` ... `BL`=`AL` (moredi.Onere 2026 ... 2032). Il messaggio finale
+    mostra le intestazioni di AF e AL e avvisa se non sembrano quegli oneri.
   - se la colonna AW e' gia' occupata le formule non vengono inserite e il
     messaggio finale lo segnala
 - non riportati: da pop la colonna del codice fiscale (c'e' gia' la prima
