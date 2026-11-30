@@ -30,7 +30,9 @@ Attribute VB_Name = "modAbbinaMorediPop"
 '   Dopo l'apertura la macro aggiunge al foglio "Abbinamento" le formule
 '   (vedi AggiungiFormuleBeneficio): AW mesi 2026, AX beneficio mensile,
 '   AY:BE mesi 2027-2033, BF:BL onere 2026-2032 (per i soli moredi = AF:AL);
-'   poi salva il file.
+'   BM anno di inizio del beneficio (F per pop/entrambi, U per i soli moredi)
+'   e crea il foglio "Riepilogo anni" (n. soggetti e oneri 2026-2032 per anno
+'   di inizio, vedi CreaRiepilogoAnni); poi salva il file.
 '   (esclusi: da pop il CF e onere1; da moredi Id Univoco, Patronato, Ufficio,
 '   Regione, Provincia, Sede, Fonte, Descrizione Prodotto)
 '   date dd/mm/aaaa, oneri con separatore delle migliaia e senza decimali
@@ -134,6 +136,10 @@ Sub AbbinaMorediPop()
     Set wbOut = Workbooks.Open(outXlsx)
     Application.StatusBar = "Inserimento formule mesi / beneficio / oneri..."
     esitoFormule = AggiungiFormuleBeneficio(wbOut.Worksheets("Abbinamento"))
+    If Left(esitoFormule, 10) <> "ATTENZIONE" Then
+        Application.StatusBar = "Creazione riepilogo per anno di inizio del beneficio..."
+        esitoFormule = esitoFormule & vbCrLf & CreaRiepilogoAnni(wbOut, wbOut.Worksheets("Abbinamento"))
+    End If
     Application.StatusBar = False
     Application.DisplayAlerts = False
     wbOut.Save
@@ -267,6 +273,153 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
         " righe (AW:BL). Colonne usate: C=""" & ws.Range(COL_REQ & "1").Value & _
         """, G=""" & ws.Range(COL_CESS & "1").Value & """, H=""" & ws.Range(COL_ONERE & "1").Value & _
         """; solo moredi: BF:BL = AF:AL (""" & hIni & " ... " & hFin & ")" & avviso
+End Function
+
+'------------------------------------------------------------------------------
+' Foglio "Riepilogo anni", costruito con formule sul foglio "Abbinamento":
+'   - colonna di appoggio BM in "Abbinamento": anno di inizio del beneficio
+'       = ANNO(F) per pop ed entrambi, ANNO(U) per i soli moredi
+'       (vuota se la data manca)
+'   - A:B  anno di inizio | n. soggetti                     (CONTA.SE)
+'   - D:L  anno di inizio in riga, anni dell'onere 2026..2032 in colonna,
+'          somma degli oneri calcolati BF:BL                  (SOMMA.SE)
+'          + colonna e riga "Totale"
+' Le formule restano collegate: se si modificano i dati in Abbinamento il
+' riepilogo si aggiorna.
+Private Function CreaRiepilogoAnni(wb As Workbook, ws As Worksheet) As String
+    Const COL_INIZIO_POP As String = "F"     ' data inizio beneficio (pop, entrambi)
+    Const COL_INIZIO_MOR As String = "U"     ' data inizio beneficio (solo moredi)
+    Const COL_ANNO As String = "BM"          ' colonna di appoggio
+    Const PRIMA_ONERE As String = "BF"       ' oneri calcolati BF..BL
+    Const ANNO_ONERE_1 As Integer = 2026
+    Const N_ONERI As Integer = 7
+
+    Dim ultima As Long
+    ultima = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    If ultima < 2 Then Exit Function
+
+    Application.ScreenUpdating = False
+
+    ' 1. colonna di appoggio con l'anno di inizio del beneficio
+    ws.Range(COL_ANNO & "1").Value = "Anno inizio beneficio"
+    ws.Range("A1").Copy
+    ws.Range(COL_ANNO & "1").PasteSpecial xlPasteFormats
+    Application.CutCopyMode = False
+    With ws.Range(COL_ANNO & "2:" & COL_ANNO & ultima)
+        .Formula = "=IF(LEFT($B2,11)=""Solo moredi""," & _
+                   "IF(ISNUMBER($" & COL_INIZIO_MOR & "2),YEAR($" & COL_INIZIO_MOR & "2),"""")," & _
+                   "IF(ISNUMBER($" & COL_INIZIO_POP & "2),YEAR($" & COL_INIZIO_POP & "2),""""))"
+        .NumberFormat = "0"
+    End With
+    ws.Range(COL_ANNO & "1").ColumnWidth = 13
+    If ws.AutoFilterMode Then ws.AutoFilterMode = False
+    ws.Range("A1:" & COL_ANNO & ultima).AutoFilter
+    ws.Calculate
+
+    ' 2. anni distinti (ordinati), piu' eventuale riga "(n.d.)" per le date mancanti
+    Dim v As Variant, i As Long, anni As Object, nd As Long
+    Set anni = CreateObject("Scripting.Dictionary")
+    v = ws.Range(COL_ANNO & "2:" & COL_ANNO & ultima).Value
+    For i = 1 To UBound(v, 1)
+        ' VarType: numero = anno; testo vuoto, cella vuota o errore = data mancante
+        Select Case VarType(v(i, 1))
+            Case vbDouble, vbLong, vbInteger, vbSingle, vbCurrency
+                anni(CLng(v(i, 1))) = True
+            Case Else
+                nd = nd + 1
+        End Select
+    Next i
+    Dim lista() As Long, n As Long, j As Long, t As Long
+    n = anni.Count
+    If n > 0 Then
+        ReDim lista(1 To n)
+        i = 0
+        Dim kk As Variant
+        For Each kk In anni.Keys
+            i = i + 1: lista(i) = kk
+        Next kk
+        For i = 1 To n - 1                     ' ordinamento crescente
+            For j = i + 1 To n
+                If lista(j) < lista(i) Then t = lista(i): lista(i) = lista(j): lista(j) = t
+            Next j
+        Next i
+    End If
+
+    ' 3. foglio di riepilogo
+    Dim wr As Worksheet
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    wb.Worksheets("Riepilogo anni").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+    Set wr = wb.Worksheets.Add(After:=ws)
+    wr.Name = "Riepilogo anni"
+
+    Dim rngAnno As String, r As Long, c As Long, nRighe As Long
+    rngAnno = "Abbinamento!$" & COL_ANNO & "$2:$" & COL_ANNO & "$" & ultima
+    nRighe = n + IIf(nd > 0, 1, 0)
+
+    wr.Range("A1").Value = "Anno inizio beneficio"
+    wr.Range("B1").Value = "N. soggetti"
+    wr.Range("D1").Value = "Anno inizio \ Anno onere"
+    For c = 1 To N_ONERI
+        wr.Cells(1, 4 + c).Value = ANNO_ONERE_1 + c - 1
+    Next c
+    wr.Cells(1, 5 + N_ONERI).Value = "Totale"
+
+    Dim colOn As String, crit As String
+    For r = 1 To nRighe
+        If r <= n Then
+            wr.Cells(1 + r, 1).Value = lista(r)
+            crit = "$A" & (1 + r)
+        Else
+            wr.Cells(1 + r, 1).Value = "(n.d.)"      ' data di inizio mancante
+            crit = """"""
+        End If
+        wr.Cells(1 + r, 2).Formula = "=COUNTIF(" & rngAnno & "," & crit & ")"
+        wr.Cells(1 + r, 4).Formula = "=$A" & (1 + r)
+        For c = 1 To N_ONERI
+            colOn = Split(ws.Cells(1, ws.Range(PRIMA_ONERE & "1").Column + c - 1).Address(True, False), "$")(0)
+            wr.Cells(1 + r, 4 + c).Formula = "=SUMIF(" & rngAnno & "," & crit & ",Abbinamento!$" & _
+                colOn & "$2:$" & colOn & "$" & ultima & ")"
+        Next c
+        wr.Cells(1 + r, 5 + N_ONERI).Formula = "=SUM(" & wr.Cells(1 + r, 5).Address(False, False) & ":" & _
+            wr.Cells(1 + r, 4 + N_ONERI).Address(False, False) & ")"
+    Next r
+
+    ' riga dei totali
+    Dim rt As Long
+    rt = 2 + nRighe
+    wr.Cells(rt, 1).Value = "Totale"
+    wr.Cells(rt, 2).Formula = "=SUM(B2:B" & (rt - 1) & ")"
+    wr.Cells(rt, 4).Value = "Totale"
+    For c = 5 To 5 + N_ONERI
+        wr.Cells(rt, c).Formula = "=SUM(" & wr.Cells(2, c).Address(False, False) & ":" & _
+            wr.Cells(rt - 1, c).Address(False, False) & ")"
+    Next c
+
+    ' formati
+    wr.Range("B2:B" & rt).NumberFormat = "#,##0"
+    wr.Range(wr.Cells(2, 5), wr.Cells(rt, 5 + N_ONERI)).NumberFormat = "#,##0"
+    ws.Range("A1").Copy
+    wr.Range("A1:B1").PasteSpecial xlPasteFormats
+    wr.Range(wr.Cells(1, 4), wr.Cells(1, 5 + N_ONERI)).PasteSpecial xlPasteFormats
+    Application.CutCopyMode = False
+    wr.Range("A" & rt & ":B" & rt).Font.Bold = True
+    wr.Range(wr.Cells(rt, 4), wr.Cells(rt, 5 + N_ONERI)).Font.Bold = True
+    wr.Range(wr.Cells(2, 4), wr.Cells(rt, 4)).Font.Bold = True
+    wr.Columns("A").ColumnWidth = 22
+    wr.Columns("B").ColumnWidth = 12
+    wr.Columns("C").ColumnWidth = 3
+    wr.Columns("D").ColumnWidth = 24
+    wr.Range(wr.Cells(1, 5), wr.Cells(1, 5 + N_ONERI)).EntireColumn.ColumnWidth = 15
+    wr.Range("A1").Select
+    Application.ScreenUpdating = True
+
+    CreaRiepilogoAnni = "Foglio ""Riepilogo anni"": " & n & " anni di inizio" & _
+        IIf(nd > 0, " + " & Format(nd, "#,##0") & " soggetti senza data di inizio (n.d.)", "") & _
+        ". Date di inizio: F=""" & ws.Range(COL_INIZIO_POP & "1").Value & """ (pop/entrambi), U=""" & _
+        ws.Range(COL_INIZIO_MOR & "1").Value & """ (solo moredi)."
 End Function
 
 ' Dimentica il percorso dello script ricordato (utile se lo sposti)

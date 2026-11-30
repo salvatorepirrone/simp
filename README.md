@@ -216,6 +216,15 @@ Output, foglio `Abbinamento` (filtri attivi):
     mostra le intestazioni di AF e AL e avvisa se non sembrano quegli oneri.
   - se la colonna AW e' gia' occupata le formule non vengono inserite e il
     messaggio finale lo segnala
+- foglio `Riepilogo anni` (creato dalla macro, con formule collegate ad
+  `Abbinamento`):
+  - colonna di appoggio `BM` in `Abbinamento` = anno di inizio del beneficio:
+    `ANNO(F)` per pop ed entrambi, `ANNO(U)` per i soli moredi (vuota se la
+    data manca)
+  - `A:B` anno di inizio | numero di soggetti (`CONTA.SE`), riga `(n.d.)` per
+    le date mancanti e riga `Totale`
+  - da `D`: anni di inizio in riga, anni dell'onere 2026-2032 in colonna,
+    somma degli oneri calcolati `BF:BL` (`SOMMA.SE`), con colonna e riga `Totale`
 - non riportati: da pop la colonna del codice fiscale (c'e' gia' la prima
   colonna) e `onere1`; da moredi `Id Univoco`, `Patronato`, `Ufficio`,
   `Regione`, `Provincia`, `Sede`, `Fonte`, `Descrizione Prodotto`
