@@ -170,7 +170,7 @@ Sub InstallaDipendenzeAccoda()
     Dim py As String
     py = TrovaPython()
     If py = "" Then Exit Sub
-    Shell "cmd.exe /c """"" & py & """ -m pip install pandas pyarrow python-calamine openpyxl xlsxwriter && pause""", vbNormalFocus
+    Shell "cmd.exe /c """"" & py & """ -m pip install -U pandas pyarrow python-calamine openpyxl xlsxwriter && pause""", vbNormalFocus
 End Sub
 
 '------------------------------------------------------------------------------

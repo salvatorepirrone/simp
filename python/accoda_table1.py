@@ -20,7 +20,8 @@ Output:
           righe, non entrerebbe in un foglio Excel: max 1.048.576 righe):
             file_origine | anno | imp_liquidato | imp_imposta | anno_cessz | n_record
           una riga per ogni combinazione file_origine / anno / anno_cessz,
-          importi sommati. anno_cessz = anno di DT_CESSZ (vuoto se manca).
+          importi sommati (anno_cessz vuoto se DT_CESSZ manca).
+          anno_cessz = primi 4 caratteri di DT_CESSZ (testo aaaammgg).
           ANNO, IMP_LIQUIDATO, IMP_IMPOSTA convertiti in numero anche se
           memorizzati come testo (anche in formato italiano 1.234,56).
   table2  contenuto di table2_1 del primo file; si verifica che sia uguale
@@ -32,7 +33,11 @@ Con --dettaglio scrive anche tutti i record accodati (file_origine, anno,
 imp_liquidato, imp_imposta, anno_cessz) accanto all'output:
 <nome>_dettaglio.csv (separatore ';', decimali ',') e <nome>_dettaglio.parquet.
 
-I file vengono letti in parallelo (un processo per core).
+I file vengono letti in parallelo (un processo per core) con calamine; se
+calamine rifiuta un file (es. 'Parse float error: invalid float literal' per
+celle numeriche con valori non validi) il file viene riletto con un lettore
+di riserva che legge direttamente l'XML del file (piu' lento). Il foglio Info
+indica il lettore usato per ogni file.
 
 Output su stdout (letto dalla macro VBA):
   OK|n_file|n_fogli|n_record|righe_matrice|table2_uguali(SI/NO)|secondi|
@@ -74,42 +79,24 @@ def a_numero(s):
     return pd.to_numeric(t, errors='coerce')
 
 
-def anno_da_data(s):
-    """Anno di DT_CESSZ: accetta date vere, numeri seriali di Excel, testo
-    gg/mm/aaaa, aaaa-mm-gg, aaaammgg, aaaa. Vuoto se non interpretabile."""
+def anno_cessazione(s):
+    """anno_cessz = SINISTRA(DT_CESSZ; 4): DT_CESSZ e' testo aaaammgg.
+    Se la cella fosse un numero (20250131) o una data vera, si usa lo stesso
+    l'anno; vuoto se i primi 4 caratteri non sono un anno."""
     def uno(v):
         if v is None or (isinstance(v, float) and v != v):
             return None
-        if hasattr(v, 'year'):
+        if hasattr(v, 'year') and not isinstance(v, str):
             return v.year
-        if isinstance(v, (int, float)):
-            n = int(v)
-            if 19000101 <= n <= 21001231:             # aaaammgg
-                return n // 10000
-            if 1900 <= n <= 2100:                     # solo anno
-                return n
-            if 1 <= n <= 80000:                       # seriale Excel
-                return (pd.Timestamp('1899-12-30') + pd.Timedelta(days=n)).year
-            return None
-        t = str(v).strip()
-        if not t:
-            return None
-        m = re.match(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})', t)        # gg/mm/aaaa
-        if m:
-            return int(m.group(3))
-        m = re.match(r'^(\d{4})[/.-]?(\d{2})[/.-]?(\d{2})', t)         # aaaa-mm-gg, aaaammgg
-        if m:
-            return int(m.group(1))
-        m = re.match(r'^(\d{4})$', t)
-        if m:
-            return int(m.group(1))
-        try:                                   # numero scritto come testo
-            return uno(float(t.replace(',', '.')))
-        except ValueError:
-            return None
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        if isinstance(v, int) and 1 <= v < 100000:  # data Excel letta come numero seriale
+            return (pd.Timestamp('1899-12-30') + pd.Timedelta(days=v)).year
+        t = str(v).strip()[:4]
+        return int(t) if len(t) == 4 and t.isdigit() else None
     if pd.api.types.is_datetime64_any_dtype(s):
         return s.dt.year.astype('Int64')
-    # molte righe hanno lo stesso valore: si converte una volta per valore distinto
+    # molte righe hanno lo stesso valore: una conversione per valore distinto
     distinti = {v: uno(v) for v in pd.unique(s.astype(object))} if len(s) else {}
     return s.astype(object).map(distinti).astype('Int64')
 
@@ -117,23 +104,108 @@ def anno_da_data(s):
 # ----------------------------------------------------------------------------
 # Lettura di un file
 # ----------------------------------------------------------------------------
-def _righe_foglio(wb, nome):
-    return wb.get_sheet_by_name(nome).to_python(skip_empty_area=True)
+_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+_NS_REL = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+
+
+def _col_indice(ref):
+    """'AB12' -> 27 (0-based)."""
+    n = 0
+    for ch in ref:
+        if not ch.isalpha():
+            break
+        n = n * 26 + (ord(ch.upper()) - 64)
+    return n - 1
+
+
+def apri_xlsx_grezzo(path):
+    """Lettore di riserva per .xlsx/.xlsm: legge l'XML interno del file e
+    prende i valori cosi' come sono scritti, senza interpretarli. Serve per i
+    file che le librerie normali rifiutano (es. celle dichiarate numeriche ma
+    con un valore come '1234,56'): i valori arrivano come testo e vengono poi
+    convertiti da a_numero. Restituisce (nomi dei fogli, funzione di lettura)."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+    z = zipfile.ZipFile(path)
+    nomi_zip = set(z.namelist())
+    wbx = ET.fromstring(z.read('xl/workbook.xml'))
+    rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+    target = {r.get('Id'): r.get('Target') for r in rels}
+    fogli = []
+    for sh in wbx.iter(_NS + 'sheet'):
+        t = target.get(sh.get(_NS_REL + 'id'), '')
+        t = t.lstrip('/')
+        if not t.startswith('xl/'):
+            t = 'xl/' + t
+        fogli.append((sh.get('name'), t))
+    condivise = []
+    if 'xl/sharedStrings.xml' in nomi_zip:
+        for _, el in ET.iterparse(z.open('xl/sharedStrings.xml')):
+            if el.tag == _NS + 'si':
+                condivise.append(''.join(t.text or '' for t in el.iter(_NS + 't')))
+                el.clear()
+    mappa = dict(fogli)
+
+    def leggi(nome):
+        righe = []
+        for _, el in ET.iterparse(z.open(mappa[nome])):
+            if el.tag != _NS + 'row':
+                continue
+            riga = []
+            for c in el.iter(_NS + 'c'):
+                ref = c.get('r')
+                j = _col_indice(ref) if ref else len(riga)
+                tipo = c.get('t')
+                v = c.find(_NS + 'v')
+                if tipo == 's':
+                    val = condivise[int(v.text)] if v is not None and v.text else None
+                elif tipo == 'inlineStr':
+                    val = ''.join(t.text or '' for t in c.iter(_NS + 't'))
+                else:
+                    val = v.text if v is not None else None
+                    if val is not None and tipo in (None, 'n'):
+                        try:
+                            val = float(val)
+                        except ValueError:
+                            pass                    # resta testo: lo converte a_numero
+                if j > len(riga):
+                    riga.extend([None] * (j - len(riga)))
+                riga.append(val)
+            righe.append(riga)
+            el.clear()
+        return righe
+    return [n for n, _ in fogli], leggi
 
 
 def leggi_file(path):
-    """Restituisce dict con: dati (DataFrame aggregabile), fogli, table2 (righe),
-    errori. Lavora in un processo separato."""
-    nome_file = os.path.basename(path)
+    """Legge un file con calamine (veloce); se calamine rifiuta il file,
+    lo rilegge con il lettore di riserva apri_xlsx_grezzo."""
     try:
-        from python_calamine import CalamineWorkbook
-        wb = CalamineWorkbook.from_path(path)
-        fogli = wb.sheet_names
-        leggi = lambda n: _righe_foglio(wb, n)          # noqa: E731
-    except ImportError:
-        x = pd.read_excel(path, sheet_name=None, header=None, dtype=object)
-        fogli = list(x)
-        leggi = lambda n: x[n].where(x[n].notna(), None).values.tolist()  # noqa: E731
+        return _leggi_file(path, 'calamine')
+    except Exception as e:  # noqa: BLE001
+        if not path.lower().endswith(('.xlsx', '.xlsm')):
+            raise
+        r = _leggi_file(path, 'grezzo')
+        r['lettore'] = 'riserva (calamine: %s)' % str(e)[:80]
+        return r
+
+
+def _leggi_file(path, motore):
+    """Restituisce dict con: dati (DataFrame aggregabile), fogli, table2 (righe).
+    Lavora in un processo separato."""
+    nome_file = os.path.basename(path)
+    if motore == 'grezzo':
+        fogli, leggi = apri_xlsx_grezzo(path)
+    else:
+        try:
+            from python_calamine import CalamineWorkbook
+            wb = CalamineWorkbook.from_path(path)
+            fogli = wb.sheet_names
+            leggi = lambda n: wb.get_sheet_by_name(n).to_python(skip_empty_area=True)  # noqa: E731
+        except ImportError:
+            x = pd.read_excel(path, sheet_name=None, header=None, dtype=object)
+            fogli = list(x)
+            leggi = lambda n: x[n].where(x[n].notna(), None).values.tolist()  # noqa: E731
 
     t1 = sorted([f for f in fogli if RE_TABLE1.match(f.strip())],
                 key=lambda f: int(RE_TABLE1.match(f.strip()).group(1)))
@@ -175,10 +247,10 @@ def leggi_file(path):
     df = pd.concat(parti, ignore_index=True) if parti else pd.DataFrame(columns=list(CAMPI))
     out = pd.DataFrame({
         'file_origine': nome_file,
-        'anno': a_numero(df['anno']).astype('Int64'),
+        'anno': a_numero(df['anno']).round().astype('Int64'),
         'imp_liquidato': a_numero(df['imp_liquidato']).fillna(0.0),
         'imp_imposta': a_numero(df['imp_imposta']).fillna(0.0),
-        'anno_cessz': anno_da_data(df['dt_cessz']),
+        'anno_cessz': anno_cessazione(df['dt_cessz']),
     })
     n_anno_nn = int(out['anno'].isna().sum())
 
@@ -188,7 +260,7 @@ def leggi_file(path):
             table2 = [[_norm_cella(v) for v in r] for r in leggi(f)]
             break
     return {'file': nome_file, 'percorso': path, 'dati': out, 'fogli': info_fogli,
-            'table2': table2, 'anno_non_numerico': n_anno_nn}
+            'table2': table2, 'anno_non_numerico': n_anno_nn, 'lettore': motore}
 
 
 def _norm_cella(v):
@@ -336,12 +408,13 @@ def main():
             ['table2 copiata da', ris[0]['file']],
             [],
             ['File', 'Fogli table1_x', 'Record', 'IMP_LIQUIDATO', 'IMP_IMPOSTA',
-             'ANNO non numerico', 'table2_1 rispetto al primo file', 'Dettaglio fogli']]
+             'ANNO non numerico', 'table2_1 rispetto al primo file', 'Dettaglio fogli',
+             'Lettore']]
     for r, e in zip(ris, esiti):
         d = r['dati']
         info.append([r['file'], len(r['fogli']), len(d), float(d['imp_liquidato'].sum()),
                      float(d['imp_imposta'].sum()), r['anno_non_numerico'], e,
-                     ', '.join('%s=%d' % f for f in r['fogli'])])
+                     ', '.join('%s=%d' % f for f in r['fogli']), r['lettore']])
 
     formati = {'imp_liquidato': '#,##0.00', 'imp_imposta': '#,##0.00',
                'anno': '0', 'anno_cessz': '0', 'n_record': '#,##0'}

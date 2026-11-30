@@ -318,8 +318,14 @@ Output:
   con `CREA_DETTAGLIO = True` i record vengono scritti anche in
   `<output>_dettaglio.csv` (`;` e decimali `,`) e `.parquet`.
 - ANNO, IMP_LIQUIDATO, IMP_IMPOSTA convertiti in numero anche se salvati come
-  testo (anche `1.234,56`); `anno_cessz` = anno di DT_CESSZ (data Excel,
-  `gg/mm/aaaa`, `aaaa-mm-gg`, `aaaammgg`), vuoto se manca.
+  testo (anche `1.234,56`); `anno_cessz` = primi 4 caratteri di DT_CESSZ
+  (testo `aaaammgg`), vuoto se manca.
+- se calamine rifiuta un file (es. `Parse float error: invalid float
+  literal`, celle dichiarate numeriche con valori non validi, tipico delle
+  versioni vecchie di python-calamine) il file viene riletto con un lettore
+  di riserva che legge l'XML del file (circa 2,5 volte piu' lento); il
+  foglio `Info` indica il lettore usato. Conviene comunque aggiornare:
+  `py -m pip install -U python-calamine` (macro `InstallaDipendenzeAccoda`).
 - `table2`: `table2_1` del primo file; si verifica che sia uguale in tutti i
   file (esito nel messaggio finale e nel foglio `Info`).
 - `Info`: per ogni file fogli letti, record, totali, confronto di `table2_1`.
