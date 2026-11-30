@@ -29,6 +29,11 @@ Passi:
      Fonte, Descrizione Prodotto.
      Formati: date dd/mm/aaaa; campi "onere" con separatore delle migliaia e
      senza decimali.
+     Data Requisito Vecchiaia: data in cui si compie l'eta' per la pensione
+     di vecchiaia ordinaria secondo la Tabella A1.4 del Rapporto RGS n. 27
+     (luglio 2026); nascita e sesso da moredi o, se mancano, dal codice
+     fiscale. Le righe con data anteriore al 01/01/2026 vanno nel foglio
+     "Requisito prima del 2026".
      Presenza = "Entrambi" / "Solo moredi" / "Solo pop" /
                 "Solo moredi - ID non decodificato" (ID assente nella
                 decodifica: il codice fiscale non e' noto)
@@ -45,7 +50,8 @@ l'individuazione non va bene si possono forzare con:
 
 Output su stdout (letto dalla macro VBA AbbinaMorediPop.bas):
   OK|moredi_tot|moredi_filtrate|id_non_decodificati|id_con_piu_cf|pop_righe|
-    entrambi|solo_moredi|solo_pop|cf_ripetuti_pop|righe_output|secondi|colonne
+    entrambi|solo_moredi|solo_pop|cf_ripetuti_pop|righe_output|secondi|colonne|
+    righe_requisito_prima_2026|righe_senza_data_requisito
   oppure  ERRORE|messaggio
 """
 import os
@@ -53,6 +59,7 @@ import re
 import sys
 import time
 import argparse
+import calendar
 import traceback
 
 import pandas as pd
@@ -394,6 +401,183 @@ def carica_moredi(path, anni):
 
 
 # ----------------------------------------------------------------------------
+# Requisito anagrafico per la pensione di vecchiaia ordinaria
+# Fonte: RGS, "Le tendenze di medio-lungo periodo del sistema pensionistico e
+# socio-sanitario - Aggiornamento 2026" (Rapporto n. 27, luglio 2026),
+# Appendice 1, Tabella A1.4 - scenario demografico Istat mediano base 2024
+# (dal 2029 requisiti stimati). Eta' in MESI per anno di vigenza, colonne:
+#   0 lavoratori dipendenti e autonomi (uomini)
+#   1 lavoratrici pubblico impiego
+#   2 lavoratrici settore privato dipendenti
+#   3 lavoratrici settore privato autonome
+# (requisito contributivo minimo di 20 anni: si assume posseduto)
+# ----------------------------------------------------------------------------
+TAB_A14 = {
+    2012: (792, 792, 744, 762),
+    2013: (795, 795, 747, 765),
+    2014: (795, 795, 765, 777),
+    2015: (795, 795, 765, 777),
+    2016: (799, 799, 787, 793),
+    2017: (799, 799, 787, 793),
+    2018: (799, 799, 799, 799),
+    2019: (804, 804, 804, 804),
+    2020: (804, 804, 804, 804),
+    2021: (804, 804, 804, 804),
+    2022: (804, 804, 804, 804),
+    2023: (804, 804, 804, 804),
+    2024: (804, 804, 804, 804),
+    2025: (804, 804, 804, 804),
+    2026: (804, 804, 804, 804),
+    2027: (805, 805, 805, 805),
+    2028: (807, 807, 807, 807),
+    2029: (810, 810, 810, 810),
+    2030: (810, 810, 810, 810),
+    2031: (812, 812, 812, 812),
+    2032: (812, 812, 812, 812),
+    2033: (813, 813, 813, 813),
+    2034: (813, 813, 813, 813),
+    2035: (814, 814, 814, 814),
+    2036: (814, 814, 814, 814),
+    2037: (816, 816, 816, 816),
+    2038: (816, 816, 816, 816),
+    2039: (818, 818, 818, 818),
+    2040: (818, 818, 818, 818),
+    2041: (820, 820, 820, 820),
+    2042: (820, 820, 820, 820),
+    2043: (822, 822, 822, 822),
+    2044: (822, 822, 822, 822),
+    2045: (824, 824, 824, 824),
+    2046: (824, 824, 824, 824),
+    2047: (826, 826, 826, 826),
+    2048: (826, 826, 826, 826),
+    2049: (828, 828, 828, 828),
+    2050: (828, 828, 828, 828),
+    2051: (830, 830, 830, 830),
+    2052: (830, 830, 830, 830),
+    2053: (831, 831, 831, 831),
+    2054: (831, 831, 831, 831),
+    2055: (833, 833, 833, 833),
+    2056: (833, 833, 833, 833),
+    2057: (835, 835, 835, 835),
+    2058: (835, 835, 835, 835),
+    2059: (837, 837, 837, 837),
+    2060: (837, 837, 837, 837),
+    2061: (838, 838, 838, 838),
+    2062: (838, 838, 838, 838),
+    2063: (839, 839, 839, 839),
+    2064: (839, 839, 839, 839),
+    2065: (840, 840, 840, 840),
+    2066: (840, 840, 840, 840),
+    2067: (841, 841, 841, 841),
+    2068: (841, 841, 841, 841),
+    2069: (843, 843, 843, 843),
+    2070: (843, 843, 843, 843),
+    2071: (844, 844, 844, 844),
+    2072: (844, 844, 844, 844),
+    2073: (845, 845, 845, 845),
+    2074: (845, 845, 845, 845),
+    2075: (846, 846, 846, 846),
+    2076: (846, 846, 846, 846),
+    2077: (847, 847, 847, 847),
+    2078: (847, 847, 847, 847),
+    2079: (847, 847, 847, 847),
+    2080: (847, 847, 847, 847),
+    2081: (848, 848, 848, 848),
+    2082: (848, 848, 848, 848),
+    2083: (849, 849, 849, 849),
+    2084: (849, 849, 849, 849),
+}
+COL_REQ = 'Data Requisito Vecchiaia'
+DATA_SOGLIA = pd.Timestamp('2026-01-01')     # prima di questa data: foglio a parte
+FOGLIO_PRIMA = 'Requisito prima del 2026'
+MESI_CF = {c: i + 1 for i, c in enumerate('ABCDEHLMPRST')}
+OMOCODIA = {c: str(i) for i, c in enumerate('LMNPQRSTUV')}
+
+
+def nascita_da_cf(cf):
+    """(data di nascita, sesso 'Uomo'/'Donna') dal codice fiscale, omocodie
+    comprese; (None, None) se non decodificabile."""
+    if not isinstance(cf, str) or not RE_CF.match(cf):
+        return None, None
+    c = list(cf)
+    for i in (6, 7, 9, 10):
+        c[i] = OMOCODIA.get(c[i], c[i])
+    try:
+        aa, mese, gg = int(c[6] + c[7]), MESI_CF[c[8]], int(c[9] + c[10])
+    except (KeyError, ValueError):
+        return None, None
+    sesso = 'Donna' if gg > 40 else 'Uomo'
+    gg = gg - 40 if gg > 40 else gg
+    anno = 1900 + aa if aa > pd.Timestamp.today().year % 100 else 2000 + aa
+    try:
+        return pd.Timestamp(anno, mese, gg), sesso
+    except ValueError:
+        return None, None
+
+
+def _piu_mesi(d, mesi):
+    t = d.year * 12 + (d.month - 1) + mesi
+    a, m = divmod(t, 12)
+    m += 1
+    ultimo = calendar.monthrange(a, m)[1]
+    return pd.Timestamp(a, m, min(d.day, ultimo))
+
+
+_cache_req = {}
+
+
+def data_requisito(nascita, categoria):
+    """Data in cui si compie l'eta' richiesta: il primo anno A (2012-2084) in
+    cui nascita + requisito(A) cade entro il 31/12/A. Se gia' nel 2012 il
+    requisito risulta compiuto, la data e' calcolata con il requisito 2012."""
+    k = (nascita, categoria)
+    if k not in _cache_req:
+        ris = pd.NaT
+        for anno in range(2012, 2085):
+            d = _piu_mesi(nascita, TAB_A14[anno][categoria])
+            if d.year <= anno:
+                ris = d
+                break
+        _cache_req[k] = ris
+    return _cache_req[k]
+
+
+def aggiungi_requisito(m):
+    """Colonna COL_REQ: data di nascita e sesso da moredi; se mancano (righe
+    Solo pop) dal codice fiscale. Per le donne la colonna della tabella dipende
+    da Settore (pubblico/privato) e Gestione (dipendenti/autonome); se non
+    noti si usa 'privato dipendenti' (differenze solo per gli anni 2012-2018)."""
+    n_righe = len(m)
+    nasc = m['moredi.Data Nascita'].tolist() if 'moredi.Data Nascita' in m else [pd.NaT] * n_righe
+    sesso = m['moredi.Sesso'].tolist() if 'moredi.Sesso' in m else [None] * n_righe
+    settore = m['moredi.Settore'].fillna('').astype(str).str.lower().tolist() \
+        if 'moredi.Settore' in m else [''] * n_righe
+    gestione = m['moredi.Gestione'].fillna('').astype(str).str.lower().tolist() \
+        if 'moredi.Gestione' in m else [''] * n_righe
+    date = []
+    for cf, n, sx, st, ge in zip(m['Codice Fiscale'].tolist(), nasc, sesso, settore, gestione):
+        if pd.isna(n) or sx not in ('Uomo', 'Donna'):
+            n_cf, sx_cf = nascita_da_cf(cf)
+            n = n if not pd.isna(n) else n_cf
+            sx = sx if sx in ('Uomo', 'Donna') else sx_cf
+        if n is None or pd.isna(n) or sx is None:
+            date.append(pd.NaT)
+            continue
+        if sx == 'Uomo':
+            cat = 0
+        elif 'pubblic' in st:
+            cat = 1
+        elif 'privat' in st and ge not in ('', 'nan', 'none') and 'dipendent' not in ge:
+            cat = 3
+        else:
+            cat = 2
+        date.append(data_requisito(pd.Timestamp(n).normalize(), cat))
+    pos = list(m.columns).index('Presenza') + 1
+    m.insert(pos, COL_REQ, pd.to_datetime(pd.Series(date, index=m.index)))
+    return m
+
+
+# ----------------------------------------------------------------------------
 def e_onere(nome):
     return 'onere' in nome.lower()
 
@@ -426,7 +610,7 @@ def prepara_tipi(df):
     return df
 
 
-def scrivi_xlsx_openpyxl(df, tmp, foglio, blocca):
+def scrivi_xlsx_openpyxl(fogli, tmp, blocca):
     """Ripiego se xlsxwriter non e' installato: openpyxl in modalita'
     write_only, con gli stessi formati (date dd/mm/aaaa, oneri senza
     decimali, altri importi con 2 decimali, interi senza decimali)."""
@@ -436,6 +620,14 @@ def scrivi_xlsx_openpyxl(df, tmp, foglio, blocca):
     from openpyxl.utils import get_column_letter
 
     wb = Workbook(write_only=True)
+    for foglio, df in fogli.items():
+        _foglio_openpyxl(wb, df, foglio, blocca, WriteOnlyCell, Font, PatternFill,
+                         get_column_letter)
+    wb.save(tmp)
+
+
+def _foglio_openpyxl(wb, df, foglio, blocca, WriteOnlyCell, Font, PatternFill,
+                     get_column_letter):
     ws = wb.create_sheet(foglio)
     ws.freeze_panes = blocca
     fmt, colonne = [], []
@@ -477,18 +669,17 @@ def scrivi_xlsx_openpyxl(df, tmp, foglio, blocca):
                 celle.append(v)
         ws.append(celle)
     ws.auto_filter.ref = 'A1:%s%d' % (get_column_letter(len(df.columns)), len(df) + 1)
-    wb.save(tmp)
 
 
-def scrivi_xlsx(df, path):
-    """Scrive il foglio "Abbinamento". Con xlsxwriter scrive cella per cella in
+def scrivi_xlsx(fogli, path):
+    """Scrive i fogli {nome: DataFrame}. Con xlsxwriter scrive cella per cella in
     modalita' constant_memory: ~2,5 volte piu' veloce di DataFrame.to_excel e
     con memoria costante. Senza xlsxwriter ripiega su pandas/openpyxl."""
     tmp = path + '.tmp.xlsx'
     try:
         import xlsxwriter
     except ImportError:
-        scrivi_xlsx_openpyxl(df, tmp, 'Abbinamento', 'C2')
+        scrivi_xlsx_openpyxl(fogli, tmp, 'C2')
         os.replace(tmp, path)
         return
 
@@ -497,7 +688,16 @@ def scrivi_xlsx(df, path):
     f_num = wb.add_format({'num_format': '#,##0.00'})
     f_onere = wb.add_format({'num_format': '#,##0'})   # oneri: migliaia, senza decimali
     f_head = wb.add_format({'bold': True, 'bg_color': '#DDEBF7', 'border': 1})
-    ws = wb.add_worksheet('Abbinamento')
+    formati = (f_data, f_num, f_onere, f_head)
+    for nome, df in fogli.items():
+        _foglio_xlsxwriter(wb, nome, df, formati)
+    wb.close()
+    os.replace(tmp, path)
+
+
+def _foglio_xlsxwriter(wb, nome, df, formati):
+    f_data, f_num, f_onere, f_head = formati
+    ws = wb.add_worksheet(nome)
 
     colonne, tipi, fmt = [], [], []
     for i, c in enumerate(df.columns):
@@ -545,8 +745,6 @@ def scrivi_xlsx(df, path):
                 ws.write_datetime(i, j, v, f_data)
             else:
                 wstr(i, j, str(v))
-    wb.close()
-    os.replace(tmp, path)
 
 
 def main():
@@ -618,9 +816,13 @@ def main():
                       key=lambda s: s.map(ordine) if s.name == 'Presenza' else s,
                       kind='stable').reset_index(drop=True)
 
-    if len(m) > MAX_RIGHE_XLSX:
+    m = prepara_tipi(m)
+    m = aggiungi_requisito(m)
+    prima = m[COL_REQ] < DATA_SOGLIA
+    n_prima, n_senza_req = int(prima.sum()), int(m[COL_REQ].isna().sum())
+    if len(m) - n_prima > MAX_RIGHE_XLSX:
         raise RuntimeError('%d righe: troppe per un foglio Excel' % len(m))
-    scrivi_xlsx(prepara_tipi(m), a.output)
+    scrivi_xlsx({'Abbinamento': m[~prima], FOGLIO_PRIMA: m[prima]}, a.output)
 
     conta = m['Presenza'].value_counts()
     colonne = 'decodifica, fogli usati: %s' % '; '.join(fogli_usati)
@@ -631,7 +833,8 @@ def main():
         n_mor_tot, len(mor), n_non_dec, len(id_multi), n_pop,
         conta.get('Entrambi', 0),
         conta.get('Solo moredi', 0) + conta.get('Solo moredi - ID non decodificato', 0),
-        conta.get('Solo pop', 0), n_cf_rip_pop, len(m), time.time() - t0, colonne))
+        conta.get('Solo pop', 0), n_cf_rip_pop, len(m), time.time() - t0, colonne)
+        + '|%d|%d' % (n_prima, n_senza_req))
 
 
 if __name__ == '__main__':

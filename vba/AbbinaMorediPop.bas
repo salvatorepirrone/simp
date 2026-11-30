@@ -20,7 +20,13 @@ Attribute VB_Name = "modAbbinaMorediPop"
 '   4. output      file Excel da creare (Salva con nome)
 '
 ' Output, foglio "Abbinamento":
-'   Codice Fiscale | Presenza | pop.<campi pop> | moredi.<campi moredi>
+'   Codice Fiscale | Presenza | Data Requisito Vecchiaia | pop.<campi pop> |
+'   moredi.<campi moredi>
+'   Data Requisito Vecchiaia = compimento dell'eta' per la pensione di
+'   vecchiaia ordinaria (Tabella A1.4, Rapporto RGS n. 27, luglio 2026);
+'   nascita e sesso da moredi o, se mancano, dal codice fiscale.
+'   Le righe con data requisito anteriore al 01/01/2026 vanno nel foglio
+'   "Requisito prima del 2026" (stesse colonne).
 '   (esclusi: da pop il CF e onere1; da moredi Id Univoco, Patronato, Ufficio,
 '   Regione, Provincia, Sede, Fonte, Descrizione Prodotto)
 '   date dd/mm/aaaa, oneri con separatore delle migliaia e senza decimali
@@ -116,7 +122,8 @@ Sub AbbinaMorediPop()
     ' Risposta di Python (indici dell'array p dopo lo Split):
     '  0 OK | 1 moredi_tot | 2 moredi_filtrate | 3 id_non_decodificati |
     '  4 id_con_piu_cf | 5 pop_righe | 6 entrambi | 7 solo_moredi |
-    '  8 solo_pop | 9 cf_ripetuti_pop | 10 righe_output | 11 secondi | 12 dettaglio
+    '  8 solo_pop | 9 cf_ripetuti_pop | 10 righe_output | 11 secondi | 12 dettaglio |
+    ' 13 righe_requisito_prima_2026 | 14 righe_senza_data_requisito
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
     Workbooks.Open outXlsx
@@ -131,7 +138,9 @@ Sub AbbinaMorediPop()
     msg = msg & "   Entrambi: " & N(Campo(p, 6)) & vbCrLf
     msg = msg & "   Solo moredi: " & N(Campo(p, 7)) & " (di cui ID non decodificati: " & N(Campo(p, 3)) & ")" & vbCrLf
     msg = msg & "   Solo pop: " & N(Campo(p, 8)) & vbCrLf & vbCrLf
-    msg = msg & "Righe nel file: " & N(Campo(p, 10)) & " - tempo Python: " & Campo(p, 11) & " s" & vbCrLf & vbCrLf
+    msg = msg & "Righe nel file: " & N(Campo(p, 10)) & " - tempo Python: " & Campo(p, 11) & " s" & vbCrLf
+    msg = msg & "   nel foglio ""Requisito prima del 2026"": " & N(Campo(p, 13)) & vbCrLf
+    msg = msg & "   senza data requisito (nascita non determinabile): " & N(Campo(p, 14)) & vbCrLf & vbCrLf
     ' MsgBox mostra al massimo ~1000 caratteri: il dettaglio dei fogli puo' essere lungo
     msg = msg & "Dettaglio: " & Left(Campo(p, 12), 900 - Len(msg))
     MsgBox msg, vbInformation, "Abbinamento moredi / pop"

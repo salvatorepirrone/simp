@@ -191,6 +191,16 @@ La macro chiede, nell'ordine:
 Output, foglio `Abbinamento` (filtri attivi):
 `Codice Fiscale | Presenza | pop.<campi di pop> | moredi.<campi di moredi>`
 
+- `Data Requisito Vecchiaia` (terza colonna): data in cui si compie l'eta'
+  per la pensione di vecchiaia ordinaria secondo la **Tabella A1.4** del
+  Rapporto RGS n. 27 (luglio 2026, scenario Istat mediano base 2024; dal 2029
+  requisiti stimati). Si prende il primo anno A in cui nascita + requisito(A)
+  cade entro il 31/12/A. Data di nascita e sesso da moredi; se mancano (righe
+  `Solo pop`) dal codice fiscale (omocodie comprese). Per le donne la colonna
+  della tabella dipende da Settore/Gestione (differenze solo 2012-2018). Il
+  requisito contributivo di 20 anni si assume posseduto.
+- le righe con data requisito **anteriore al 01/01/2026** vanno nel foglio
+  `Requisito prima del 2026` (stesse colonne)
 - non riportati: da pop la colonna del codice fiscale (c'e' gia' la prima
   colonna) e `onere1`; da moredi `Id Univoco`, `Patronato`, `Ufficio`,
   `Regione`, `Provincia`, `Sede`, `Fonte`, `Descrizione Prodotto`
