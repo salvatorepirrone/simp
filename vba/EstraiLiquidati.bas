@@ -13,7 +13,9 @@ Attribute VB_Name = "modEstraiLiquidati"
 ' IMP_LIQUIDATO > 0, SENZA depurazione dai duplicati e senza aggregare:
 '   file_origine | foglio | riga | colonne di table1_x tranne IMP_IMPOSTA |
 '   IMP_LIQUIDATO (numero) | anno_cessz (= primi 4 caratteri di DT_CESSZ)
-' poi crea il foglio "Pivot" (filtri file_origine e anno_cessz, righe ANNO >
+' Colonna occorrenza: 1, 2, 3, ... per le righe con lo stesso CODINDIVID,
+' file, ANNO e MESE (ordine dei fogli e delle righe).
+' Poi crea il foglio "Pivot" (filtri file_origine, anno_cessz, occorrenza; righe ANNO >
 ' MESE, valori somma di IMP_LIQUIDATO e numero di record). Foglio "Info" con
 ' i totali per file. Oltre 1.048.575 record i dati vanno in <output>.csv.
 ' Lo script e' indipendente da accoda_table1.py: i totali del messaggio
@@ -191,7 +193,7 @@ End Function
 
 '------------------------------------------------------------------------------
 ' Foglio "Pivot" (primo foglio) con una tabella pivot sul foglio "Dati":
-'   filtri:  file_origine, anno_cessz
+'   filtri:  file_origine, anno_cessz, occorrenza (1 = esclude i duplicati)
 '   righe:   ANNO > MESE (mesi compressi, si aprono con +)
 '   valori:  somma di IMP_LIQUIDATO, numero di record (= beneficiari: tutti
 '            i record di "Dati" hanno IMP_LIQUIDATO > 0)
@@ -223,7 +225,7 @@ Private Function CreaPivotDati(wb As Workbook) As String
     Set pt = pc.CreatePivotTable(TableDestination:=wsP.Range("A3"), TableName:="PivotLiquidati")
 
     pt.ManualUpdate = True
-    For Each nome In Array("file_origine", "anno_cessz")
+    For Each nome In Array("file_origine", "anno_cessz", "occorrenza")
         pt.PivotFields(nome).Orientation = xlPageField
     Next nome
     With pt.PivotFields("ANNO")

@@ -363,7 +363,11 @@ riversa **tutti** i record dei fogli `table1_x` con `IMP_LIQUIDATO > 0`,
   record nel foglio di origine; ANNO, MESE, IMP_LIQUIDATO, anno_cessz sono
   numeri (anche se nel file sono testo), CODINDIVID, MATRICOLA, DT_CESSZ testo;
   `anno_cessz` = primi 4 caratteri di `DT_CESSZ`
-- foglio `Pivot` (creato dalla macro): filtri `file_origine` e `anno_cessz`,
+- colonna `occorrenza`: 1, 2, 3, ... per le righe con lo stesso CODINDIVID,
+  stesso file, stesso ANNO e MESE (ordine dei fogli e delle righe); vuota se
+  CODINDIVID manca. Filtrando `occorrenza = 1` si escludono i duplicati
+- foglio `Pivot` (creato dalla macro): filtri `file_origine`, `anno_cessz` e
+  `occorrenza`,
   righe `ANNO` > `MESE`, valori somma di `IMP_LIQUIDATO` e numero di record
 - foglio `Info`: per file record letti, estratti, totale, lettore usato
 - oltre 1.048.575 record i dati vanno in `<output>.csv` (e niente pivot)

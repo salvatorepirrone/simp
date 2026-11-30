@@ -18,7 +18,11 @@ quelli della matrice.
 Colonne del foglio "Dati":
   file_origine | foglio | riga (riga Excel) | tutte le colonne di table1_x
   tranne IMP_IMPOSTA | IMP_LIQUIDATO | anno_cessz (= primi 4 caratteri di
-  DT_CESSZ)
+  DT_CESSZ) | occorrenza
+  occorrenza: 1 per la prima riga di ogni combinazione file + CODINDIVID +
+  ANNO + MESE, 2 per la seconda, ... (ordine dei fogli e delle righe);
+  vuota se CODINDIVID manca. Filtrando occorrenza = 1 si escludono i
+  duplicati.
   ANNO, MESE, IMP_LIQUIDATO e anno_cessz sono numeri (anche se nel file sono
   testo); CODINDIVID, MATRICOLA e DT_CESSZ restano testo (sono codici); le
   altre colonne come nel file.
@@ -262,6 +266,36 @@ def _worker(path):
         return None, '%s: %s' % (os.path.basename(path), e)
 
 
+def numera_occorrenze(testata, ris):
+    """Aggiunge a ogni record la colonna 'occorrenza': 1 per la prima riga di
+    ogni combinazione file + CODINDIVID + ANNO + MESE, 2 per la seconda, ...
+    nell'ordine dei fogli table1_1, table1_2, ... e delle righe. Vuota se
+    CODINDIVID manca (non confrontabile). Restituisce quante righe hanno
+    occorrenza > 1."""
+    chiavi = [_chiave(c) for c in testata]
+    i_cod, i_anno, i_mese = (chiavi.index(k) if k in chiavi else None
+                             for k in ('codindivid', 'anno', 'mese'))
+    if i_cod is None:
+        raise RuntimeError('colonna CODINDIVID non trovata')
+    ripetute = 0
+    for r in ris:
+        conta = {}                                  # per file
+        for riga in r['righe']:
+            cod = riga[i_cod]
+            if cod in (None, ''):
+                riga.append(None)
+                continue
+            k = (cod,
+                 riga[i_anno] if i_anno is not None else None,
+                 riga[i_mese] if i_mese is not None else None)
+            n = conta.get(k, 0) + 1
+            conta[k] = n
+            riga.append(n)
+            if n > 1:
+                ripetute += 1
+    return ripetute
+
+
 def scrivi(path, testata, ris, n_righe, info):
     """Fogli "Dati" (i record) e "Info". Se i record non entrano in un foglio
     vanno in <output>.csv."""
@@ -373,10 +407,13 @@ def main():
         if r['intestazione'] and r['intestazione'] != intest:
             raise RuntimeError('%s: colonne diverse dal primo file (%s)'
                                % (r['file'], ', '.join(r['intestazione'])))
-    testata = ['file_origine', 'foglio', 'riga'] + intest + ['IMP_LIQUIDATO', 'anno_cessz']
+    testata = ['file_origine', 'foglio', 'riga'] + intest + ['IMP_LIQUIDATO', 'anno_cessz',
+                                                             'occorrenza']
     n_righe = sum(len(r['righe']) for r in ris)
+    n_ripetute = numera_occorrenze(testata, ris)
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
             ['Record con IMP_LIQUIDATO > 0 (nessuna depurazione)', n_righe],
+            ['  di cui occorrenze successive alla prima (occorrenza > 1)', n_ripetute],
             [],
             ['File', 'Fogli table1_x', 'Record letti', 'Record estratti',
              'Totale IMP_LIQUIDATO', 'IMP_LIQUIDATO non numerici', 'Lettore']]
