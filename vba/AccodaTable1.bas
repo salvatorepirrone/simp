@@ -27,6 +27,9 @@ Attribute VB_Name = "modAccodaTable1"
 '           record depurati, beneficiari, totali, confronto table2_1
 '   Duplicati  righe dei CODINDIVID ripetuti nello stesso file (TENUTA/
 '           SCARTATA); se piu' di 200.000 vanno in <output>_duplicati.csv
+'   Pivot   (creato dalla macro, primo foglio) tabella pivot su table1:
+'           filtri file_origine e anno_cessz, righe anno > mese, valori
+'           imp_liquidato, imp_imposta, n_record, beneficiari
 ' Duplicati: stesso CODINDIVID nello stesso file; si tiene la prima riga
 ' nell'ordine dei fogli table1_1, table1_2, ... e delle righe.
 '
@@ -143,7 +146,11 @@ Sub AccodaTable1()
     ' 12 n_beneficiari | 13 n_scartati_con_importi_diversi
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
-    Workbooks.Open outXlsx
+    Dim wbOut As Workbook
+    Set wbOut = Workbooks.Open(outXlsx)
+    Application.StatusBar = "Creazione tabella pivot..."
+    CreaPivotTable1 wbOut
+    Application.StatusBar = False
 
     Dim msg As String
     msg = "File elaborati: " & N(Campo(p, 1)) & " (fogli table1_x: " & N(Campo(p, 2)) & ")" & vbCrLf
@@ -173,6 +180,77 @@ Sub AccodaTable1()
         msg = msg & vbCrLf & "Dettaglio dei record: " & Left(outXlsx, Len(outXlsx) - 5) & "_dettaglio.csv"
     End If
     MsgBox msg, IIf(Campo(p, 5) = "SI", vbInformation, vbExclamation), "Accodamento table1"
+End Sub
+
+'------------------------------------------------------------------------------
+' Foglio "Pivot" (primo foglio del file) con una tabella pivot su table1:
+'   filtri:  file_origine, anno_cessz
+'   righe:   anno > mese (mesi compressi, si aprono con +)
+'   valori:  somma di imp_liquidato, imp_imposta, n_record, beneficiari
+' Il layout si puo' poi cambiare trascinando i campi. Il file viene salvato.
+Private Sub CreaPivotTable1(wb As Workbook)
+    Dim wsM As Worksheet, wsP As Worksheet, rng As Range
+    Dim pc As PivotCache, pt As PivotTable, nome As Variant
+
+    Set wsM = wb.Worksheets("table1")
+    If wsM.Range("A1").Value <> "file_origine" Then Exit Sub
+    Set rng = wsM.Range("A1").CurrentRegion
+    If rng.Rows.Count < 2 Then Exit Sub
+
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    wb.Worksheets("Pivot").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+
+    Set wsP = wb.Worksheets.Add(Before:=wb.Worksheets(1))
+    wsP.Name = "Pivot"
+    Set pc = wb.PivotCaches.Create(SourceType:=xlDatabase, _
+        SourceData:="table1!" & rng.Address(ReferenceStyle:=xlR1C1))
+    Set pt = pc.CreatePivotTable(TableDestination:=wsP.Range("A3"), TableName:="PivotTable1")
+
+    pt.ManualUpdate = True
+    For Each nome In Array("file_origine", "anno_cessz")
+        pt.PivotFields(nome).Orientation = xlPageField
+    Next nome
+    With pt.PivotFields("anno")
+        .Orientation = xlRowField
+        .Position = 1
+    End With
+    With pt.PivotFields("mese")
+        .Orientation = xlRowField
+        .Position = 2
+    End With
+    With pt.AddDataField(pt.PivotFields("imp_liquidato"), "Tot imp_liquidato", xlSum)
+        .NumberFormat = "#,##0"
+    End With
+    With pt.AddDataField(pt.PivotFields("imp_imposta"), "Tot imp_imposta", xlSum)
+        .NumberFormat = "#,##0"
+    End With
+    With pt.AddDataField(pt.PivotFields("n_record"), "Tot record", xlSum)
+        .NumberFormat = "#,##0"
+    End With
+    With pt.AddDataField(pt.PivotFields("beneficiari"), "Tot beneficiari", xlSum)
+        .NumberFormat = "#,##0"
+    End With
+    pt.RowAxisLayout xlCompactRow
+    pt.ManualUpdate = False
+
+    On Error Resume Next
+    pt.PivotFields("anno").ShowDetail = False   ' mesi compressi
+    On Error GoTo 0
+
+    wsP.Range("A1").Value = "Pivot sul foglio table1 (record depurati dai duplicati)"
+    wsP.Range("A1").Font.Bold = True
+    wsP.Columns("A:F").ColumnWidth = 18
+    wsP.Activate
+    wsP.Range("A1").Select
+    Application.ScreenUpdating = True
+
+    Application.DisplayAlerts = False
+    wb.Save
+    Application.DisplayAlerts = True
 End Sub
 
 Sub ReimpostaPercorsoScriptAccoda()

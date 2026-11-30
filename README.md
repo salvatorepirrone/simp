@@ -334,6 +334,9 @@ Output:
   di riserva che legge l'XML del file (circa 2,5 volte piu' lento); il
   foglio `Info` indica il lettore usato. Conviene comunque aggiornare:
   `py -m pip install -U python-calamine` (macro `InstallaDipendenzeAccoda`).
+- `Pivot` (creato dalla macro VBA, primo foglio): tabella pivot su `table1`,
+  filtri `file_origine` e `anno_cessz`, righe `anno` > `mese` (mesi compressi),
+  valori somma di `imp_liquidato`, `imp_imposta`, `n_record`, `beneficiari`.
 - `table2`: `table2_1` del primo file; si verifica che sia uguale in tutti i
   file (esito nel messaggio finale e nel foglio `Info`).
 - `Info`: per ogni file fogli letti, record letti, duplicati scartati (e
