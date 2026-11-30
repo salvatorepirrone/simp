@@ -378,3 +378,32 @@ sono duplicati; altrimenti la differenza e' data dai record scartati (vedi
 `<output>_duplicati.csv` di AccodaTable1). Se lo stesso CODINDIVID compare
 in mesi diversi dello stesso file, la depurazione per CODINDIVID scarta
 pagamenti legittimi: in quel caso il criterio dei duplicati va rivisto.
+
+---
+
+# Accodamento dei file con le rate
+
+- `python/accoda_rate.py` - lettura, una riga per rata, conversioni
+- `vba/AccodaRate.bas` - macro `AccodaRate` (modulo `modAccodaRate`)
+
+File di origine (`.xlsx`/`.xls`/`.csv`): `Codice fiscale, Data decorrenza
+pagamento, Lordo rata 1, Netto rata 1, Anno pagamento rata 1` e, in alcuni
+file, le stesse colonne per le rate 2 e 3. Si leggono tutti i fogli con
+l'intestazione "Codice fiscale" (nomi delle colonne riconosciuti anche con
+maiuscole/spazi diversi).
+
+Output:
+
+- `Dati`: `nome file | Codice fiscale | Data decorrenza pagamento | Lordo |
+  Netto | Anno pagamento | rata`, una riga per rata. Le rate 2 e 3 diventano
+  righe in piu' (Codice fiscale e Data decorrenza ripetuti, `rata` = 2 o 3)
+  solo se la persona ha quella rata (lordo, netto o anno valorizzati e non
+  tutti zero). Importi e anno convertiti in numero (anche `1.234,56`), data
+  di decorrenza in data (`gg/mm/aaaa`, data Excel, `aaaa-mm-gg`, `aaaammgg`,
+  `aaaa-mm` = giorno 1).
+- `Pivot` (creato dalla macro): filtro `nome file`, righe `Anno pagamento`,
+  colonne `rata`, valori somma di Lordo e Netto e numero di record.
+- `Info`: per file e foglio righe lette, record per rata, totali; valori non
+  numerici e date non interpretabili (lasciati vuoti e contati).
+
+Test: 250.000 righe (500.000 record) in ~20 s.
