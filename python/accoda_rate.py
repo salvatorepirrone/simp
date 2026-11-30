@@ -12,6 +12,9 @@ File di origine (.xlsx/.xlsm/.xls/.csv), con le colonne:
   Lordo rata 1, Netto rata 1, Anno pagamento rata 1,
   [Lordo rata 2, Netto rata 2, Anno pagamento rata 2,
    Lordo rata 3, Netto rata 3, Anno pagamento rata 3]   (facoltative)
+oppure, con una sola rata:
+  Codice fiscale, Data decorrenza pagamento, Importo lordo, Importo netto,
+  Anno pagamento   (trattate come rata 1)
 Si leggono tutti i fogli che hanno l'intestazione con "Codice fiscale"
 (cercata nelle prime 20 righe); i nomi delle colonne sono riconosciuti anche
 con maiuscole/spazi diversi.
@@ -61,10 +64,16 @@ def _ruolo(k):
         return ('cf', None)
     if k.startswith('datadecorrenza') or k == 'decorrenzapagamento':
         return ('decorrenza', None)
-    m = re.match(r'^(lordo|netto|annopagamento|anno)rata(\d)$', k)
+    campo = {'lordo': 'lordo', 'importolordo': 'lordo',
+             'netto': 'netto', 'importonetto': 'netto',
+             'annopagamento': 'anno', 'anno': 'anno'}
+    # con il numero di rata: "Lordo rata 2", "Importo netto rata 3", ...
+    m = re.match(r'^(importolordo|importonetto|lordo|netto|annopagamento|anno)rata(\d)$', k)
     if m:
-        campo = {'lordo': 'lordo', 'netto': 'netto', 'annopagamento': 'anno', 'anno': 'anno'}
         return (campo[m.group(1)], int(m.group(2)))
+    # senza numero di rata = rata 1: "Importo lordo", "Importo netto", "Anno pagamento"
+    if k in ('importolordo', 'importonetto', 'lordo', 'netto', 'annopagamento'):
+        return (campo[k], 1)
     return None
 
 
@@ -264,7 +273,9 @@ def elabora(path):
                              % (nome_file, f))
         rate = sorted({r for (_, r) in pos if r})
         if 1 not in rate:
-            raise ValueError('%s / %s: colonne della rata 1 mancanti' % (nome_file, f))
+            trovate = ', '.join(str(c) for c in righe[h] if c not in (None, ''))
+            raise ValueError('%s / %s: colonne di lordo/netto/anno non riconosciute '
+                             '(colonne trovate: %s)' % (nome_file, f, trovate[:200]))
         for r in rate:
             for campo in ('lordo', 'netto', 'anno'):
                 if (campo, r) not in pos:

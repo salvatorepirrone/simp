@@ -388,7 +388,9 @@ pagamenti legittimi: in quel caso il criterio dei duplicati va rivisto.
 
 File di origine (`.xlsx`/`.xls`/`.csv`): `Codice fiscale, Data decorrenza
 pagamento, Lordo rata 1, Netto rata 1, Anno pagamento rata 1` e, in alcuni
-file, le stesse colonne per le rate 2 e 3. Si leggono tutti i fogli con
+file, le stesse colonne per le rate 2 e 3; oppure, con una sola rata,
+`Codice fiscale, Data decorrenza pagamento, Importo lordo, Importo netto,
+Anno pagamento` (trattate come rata 1). Si leggono tutti i fogli con
 l'intestazione "Codice fiscale" (nomi delle colonne riconosciuti anche con
 maiuscole/spazi diversi).
 
