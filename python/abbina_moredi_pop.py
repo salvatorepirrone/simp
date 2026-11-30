@@ -34,6 +34,10 @@ Passi:
      (luglio 2026); nascita e sesso da moredi o, se mancano, dal codice
      fiscale. Le righe con data anteriore al 01/01/2026 vanno nel foglio
      "Requisito prima del 2026".
+     pop viene depurato dei duplicati (stesso codice fiscale): si tiene la
+     prima riga; tutte le righe dei CF ripetuti vanno nel foglio
+     "Duplicati pop" (Esito TENUTA/SCARTATA, Uguale alla tenuta SI/NO).
+     Le colonne di pop in formato "aaaa-mm" diventano date al giorno 1.
      Presenza = "Entrambi" / "Solo moredi" / "Solo pop" /
                 "Solo moredi - ID non decodificato" (ID assente nella
                 decodifica: il codice fiscale non e' noto)
@@ -72,6 +76,7 @@ MAX_RIGHE_XLSX = 1_048_575
 ESCLUDI_MOREDI = ['Id Univoco', 'Patronato', 'Ufficio', 'Regione', 'Provincia',
                   'Sede', 'Fonte', 'Descrizione Prodotto']
 ESCLUDI_POP = ['onere1']          # (piu' la colonna del codice fiscale di pop)
+RE_ANNO_MESE = re.compile(r'^\d{4}-\d{1,2}$')   # es. "2023-05": giorno sempre 1
 RE_DATA_TESTO = re.compile(r'^(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})([ T].*)?$')
 
 
@@ -577,14 +582,35 @@ def aggiungi_requisito(m):
     return m
 
 
+def depura_pop(pop):
+    """Restituisce (righe dei CF duplicati per il foglio a parte, pop senza
+    duplicati, numero di righe scartate)."""
+    cf = pop['Codice Fiscale']
+    dup_mask = cf.duplicated(keep=False)
+    tenuta = ~cf.duplicated(keep='first')
+    dup = pop[dup_mask].copy()
+    campi = [c for c in pop.columns if c != 'Codice Fiscale']
+    firma = dup[campi].astype(str).agg('|'.join, axis=1)
+    firma_tenuta = firma[tenuta[dup_mask]]
+    firma_tenuta.index = dup.loc[tenuta[dup_mask], 'Codice Fiscale'].values
+    dup.insert(0, 'Esito', tenuta[dup_mask].map({True: 'TENUTA', False: 'SCARTATA'}).values)
+    uguale = firma.values == firma_tenuta.reindex(dup['Codice Fiscale'].values).values
+    dup.insert(1, 'Uguale alla tenuta', ['' if e == 'TENUTA' else ('SI' if u else 'NO')
+                                         for e, u in zip(dup['Esito'], uguale)])
+    dup = dup[['Codice Fiscale', 'Esito', 'Uguale alla tenuta'] + campi]
+    dup = dup.sort_values('Codice Fiscale', kind='stable').reset_index(drop=True)
+    return dup, pop[tenuta].copy(), int((~tenuta).sum())
+
+
 # ----------------------------------------------------------------------------
 def e_onere(nome):
     return 'onere' in nome.lower()
 
 
 def prepara_tipi(df):
-    """- colonne con date (oggetti data da Excel o testo gg/mm/aaaa o
-      aaaa-mm-gg) -> date vere, scritte come dd/mm/yyyy
+    """- colonne con date (oggetti data da Excel o testo gg/mm/aaaa,
+      aaaa-mm-gg, oppure aaaa-mm = anno-mese con giorno 1) -> date vere,
+      scritte come dd/mm/yyyy
     - colonne 'onere' arrivate come testo (es. pop da CSV) -> numeri"""
     for c in df.columns:
         s = df[c]
@@ -598,6 +624,11 @@ def prepara_tipi(df):
         camp = v.head(500)
         if camp.map(lambda x: hasattr(x, 'year') and not isinstance(x, str)).all():
             df[c] = pd.to_datetime(s, errors='coerce')
+        elif camp.map(lambda x: isinstance(x, str) and bool(RE_ANNO_MESE.match(x.strip()))).all():
+            # "aaaa-mm" (anno, trattino, mese) -> data al giorno 1 del mese
+            t = s.astype(str).str.strip().str.extract(r'^(\d{4})-(\d{1,2})$')
+            df[c] = pd.to_datetime(t[0] + '-' + t[1].str.zfill(2) + '-01',
+                                   format='%Y-%m-%d', errors='coerce')
         elif camp.map(lambda x: isinstance(x, str) and bool(RE_DATA_TESTO.match(x.strip()))).all():
             t = s.astype(str).str.strip().str[:10]
             df[c] = pd.to_datetime(t, format='%d/%m/%Y', errors='coerce') \
@@ -789,7 +820,12 @@ def main():
     pop = pop.drop(columns=list(via)).add_prefix('pop.')
     pop['Codice Fiscale'] = cf_pop
     pop = pop[pop['Codice Fiscale'] != '']
-    n_cf_rip_pop = int(pop['Codice Fiscale'].duplicated().sum())
+
+    # duplicati in pop (stesso codice fiscale su piu' righe): si tiene la prima
+    # riga nell'ordine del file; tutte le righe dei CF ripetuti vanno nel
+    # foglio "Duplicati pop" con Esito TENUTA/SCARTATA e l'indicazione se la
+    # riga scartata e' identica a quella tenuta
+    dup_pop, pop, n_cf_rip_pop = depura_pop(pop)
 
     mor_cols = [c for c in mor.columns
                 if c not in ['_id', 'Codice Fiscale'] + ESCLUDI_MOREDI]
@@ -822,7 +858,8 @@ def main():
     n_prima, n_senza_req = int(prima.sum()), int(m[COL_REQ].isna().sum())
     if len(m) - n_prima > MAX_RIGHE_XLSX:
         raise RuntimeError('%d righe: troppe per un foglio Excel' % len(m))
-    scrivi_xlsx({'Abbinamento': m[~prima], FOGLIO_PRIMA: m[prima]}, a.output)
+    scrivi_xlsx({'Abbinamento': m[~prima], FOGLIO_PRIMA: m[prima],
+                 'Duplicati pop': prepara_tipi(dup_pop)}, a.output)
 
     conta = m['Presenza'].value_counts()
     colonne = 'decodifica, fogli usati: %s' % '; '.join(fogli_usati)

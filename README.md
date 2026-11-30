@@ -201,6 +201,12 @@ Output, foglio `Abbinamento` (filtri attivi):
   requisito contributivo di 20 anni si assume posseduto.
 - le righe con data requisito **anteriore al 01/01/2026** vanno nel foglio
   `Requisito prima del 2026` (stesse colonne)
+- **duplicati in pop** (stesso codice fiscale su piu' righe): pop viene
+  depurato tenendo la prima riga nell'ordine del file; tutte le righe dei
+  codici fiscali ripetuti vanno nel foglio `Duplicati pop`, con `Esito`
+  (TENUTA/SCARTATA) e `Uguale alla tenuta` (SI/NO)
+- le colonne di pop in formato `aaaa-mm` (anno, trattino, mese) diventano
+  date al giorno 1 del mese (es. `2023-05` -> 01/05/2023)
 - formule aggiunte dalla macro VBA sul foglio `Abbinamento` (poi il file
   viene salvato). Fine fruizione = la minore tra data requisito (col. C) e
   data di cessazione del beneficio (col. G); se cade il giorno 1 di un

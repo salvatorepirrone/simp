@@ -150,7 +150,8 @@ Sub AbbinaMorediPop()
           " con onere " & Replace(ANNI_FILTRO, ",", " o ") & " > 0" & vbCrLf
     msg = msg & "   ID non presenti nella decodifica: " & N(Campo(p, 3)) & vbCrLf
     msg = msg & "   ID con piu' codici fiscali (tenuto il primo): " & N(Campo(p, 4)) & vbCrLf
-    msg = msg & "POP: " & N(Campo(p, 5)) & " righe (codici fiscali ripetuti: " & N(Campo(p, 9)) & ")" & vbCrLf & vbCrLf
+    msg = msg & "POP: " & N(Campo(p, 5)) & " righe, di cui duplicate e scartate: " & N(Campo(p, 9)) & _
+          " (vedi foglio ""Duplicati pop"")" & vbCrLf & vbCrLf
     msg = msg & "Presenza:" & vbCrLf
     msg = msg & "   Entrambi: " & N(Campo(p, 6)) & vbCrLf
     msg = msg & "   Solo moredi: " & N(Campo(p, 7)) & " (di cui ID non decodificati: " & N(Campo(p, 3)) & ")" & vbCrLf
@@ -306,9 +307,12 @@ Private Function CreaRiepilogoAnni(wb As Workbook, ws As Worksheet) As String
     ws.Range(COL_ANNO & "1").PasteSpecial xlPasteFormats
     Application.CutCopyMode = False
     With ws.Range(COL_ANNO & "2:" & COL_ANNO & ultima)
-        .Formula = "=IF(LEFT($B2,11)=""Solo moredi""," & _
+        ' F e' gia' convertita in data dallo script Python; se fosse ancora
+        ' testo "aaaa-mm" l'anno si prende dai primi 4 caratteri
+        .Formula = "=IFERROR(IF(LEFT($B2,11)=""Solo moredi""," & _
                    "IF(ISNUMBER($" & COL_INIZIO_MOR & "2),YEAR($" & COL_INIZIO_MOR & "2),"""")," & _
-                   "IF(ISNUMBER($" & COL_INIZIO_POP & "2),YEAR($" & COL_INIZIO_POP & "2),""""))"
+                   "IF(ISNUMBER($" & COL_INIZIO_POP & "2),YEAR($" & COL_INIZIO_POP & "2)," & _
+                   "IF($" & COL_INIZIO_POP & "2="""","""",VALUE(LEFT($" & COL_INIZIO_POP & "2,4))))),"""")"
         .NumberFormat = "0"
     End With
     ws.Range(COL_ANNO & "1").ColumnWidth = 13
