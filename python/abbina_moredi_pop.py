@@ -611,8 +611,14 @@ def depura(df, col_fine, col_spareggio=None):
     tenuta = ~o['Codice Fiscale'].duplicated(keep='first')
     dup_mask = o['Codice Fiscale'].duplicated(keep=False)
     campi = [c for c in df.columns if c != 'Codice Fiscale']
+    if not dup_mask.any():          # nessun duplicato: foglio vuoto con le intestazioni
+        vuoto = pd.DataFrame(columns=['Codice Fiscale', 'Esito', 'Uguale alla tenuta'] + campi)
+        return vuoto, df.copy(), 0
     dup = o[dup_mask].copy()
-    firma = dup[campi].astype(str).agg('|'.join, axis=1)
+    # "firma" di ogni riga (tutti i campi come testo) per dire se la scartata
+    # e' identica alla tenuta; costruita riga per riga: sempre 1 dimensione
+    firma = pd.Series(['|'.join(map(str, r)) for r in dup[campi].itertuples(index=False)],
+                      index=dup.index)
     firma_tenuta = pd.Series(firma[tenuta[dup_mask]].values,
                              index=dup.loc[tenuta[dup_mask], 'Codice Fiscale'].values)
     esito = tenuta[dup_mask].map({True: 'TENUTA', False: 'SCARTATA'}).values
