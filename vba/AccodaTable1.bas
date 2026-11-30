@@ -25,8 +25,9 @@ Attribute VB_Name = "modAccodaTable1"
 '   table2  table2_1 del primo file (si verifica che sia uguale negli altri)
 '   Info    per ogni file: fogli letti, record letti, duplicati scartati,
 '           record depurati, beneficiari, totali, confronto table2_1
-'   Duplicati  righe dei CODINDIVID ripetuti nello stesso file (TENUTA/
-'           SCARTATA); se piu' di 200.000 vanno in <output>_duplicati.csv
+'   Duplicati  NON nel file Excel: tutte le righe dei CODINDIVID ripetuti
+'           nello stesso file (TENUTA/SCARTATA) vanno nel CSV
+'           <output>_duplicati.csv (separatore ';', decimali ',')
 '   Pivot   (creato dalla macro, primo foglio) tabella pivot su table1:
 '           filtri file_origine e anno_cessz, righe anno > mese, valori
 '           imp_liquidato, imp_imposta, n_record, beneficiari
@@ -143,7 +144,7 @@ Sub AccodaTable1()
     '  0 OK | 1 n_file | 2 n_fogli | 3 n_record | 4 righe_matrice |
     '  5 table2_uguali | 6 secondi | 7 tot_liquidato | 8 tot_imposta |
     '  9 record_anno_non_numerico | 10 n_letti | 11 n_scartati |
-    ' 12 n_beneficiari | 13 n_scartati_con_importi_diversi
+    ' 12 n_beneficiari | 13 n_scartati_con_importi_diversi | 14 csv_duplicati
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
     Dim wbOut As Workbook
@@ -160,6 +161,9 @@ Sub AccodaTable1()
         msg = msg & vbCrLf & "   ATTENZIONE: di cui con importi diversi dalla riga tenuta: " & N(Campo(p, 13))
     End If
     msg = msg & vbCrLf
+    If Campo(p, 14) <> "" Then
+        msg = msg & "   righe dei duplicati nel file: " & Mid(Campo(p, 14), InStrRev(Campo(p, 14), "\") + 1) & vbCrLf
+    End If
     msg = msg & "Record dopo la depurazione: " & N(Campo(p, 3)) & vbCrLf
     msg = msg & "Beneficiari (IMP_LIQUIDATO > 0): " & N(Campo(p, 12)) & vbCrLf
     msg = msg & "Righe della matrice table1: " & N(Campo(p, 4)) & vbCrLf & vbCrLf

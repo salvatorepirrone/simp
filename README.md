@@ -318,10 +318,11 @@ Output:
   record con IMP_LIQUIDATO > 0.
 - **duplicati**: stesso CODINDIVID nello stesso file (anche su fogli diversi);
   si tiene la prima riga (ordine dei fogli table1_1, table1_2, ... e delle
-  righe). Foglio `Duplicati` con tutte le righe dei codici ripetuti (Esito
-  TENUTA/SCARTATA, Importi uguali alla tenuta SI/NO, foglio e riga); oltre
-  200.000 righe vanno in `<output>_duplicati.csv`. Le righe con CODINDIVID
-  vuoto non si possono confrontare e restano tutte. L'accodamento di tutti i
+  righe). Tutte le righe dei codici ripetuti (Esito TENUTA/SCARTATA, Importi
+  uguali alla tenuta SI/NO, foglio e riga) vanno **solo** nel CSV
+  `<output>_duplicati.csv` (`;` e decimali `,`), non nel file Excel; il CSV
+  viene scritto anche se vuoto. Le righe con CODINDIVID vuoto non si possono
+  confrontare e restano tutte. L'accodamento di tutti i
   record (~2 milioni) non entra in un foglio Excel (max 1.048.576 righe):
   con `CREA_DETTAGLIO = True` i record vengono scritti anche in
   `<output>_dettaglio.csv` (`;` e decimali `,`) e `.parquet`.

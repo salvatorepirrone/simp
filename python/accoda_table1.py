@@ -32,9 +32,11 @@ Output:
   Info    per ogni file: fogli table1_x letti, record letti, duplicati
           scartati, record dopo la depurazione, beneficiari, totali, esito del
           confronto di table2_1
-  Duplicati  tutte le righe dei CODINDIVID ripetuti nello stesso file
-          (Esito TENUTA/SCARTATA, Importi uguali alla tenuta SI/NO, foglio e
-          riga di origine); oltre 200.000 righe vanno in <output>_duplicati.csv
+
+Duplicati (nel file CSV <output>_duplicati.csv, separatore ';', decimali ','
+e NON nel file Excel): tutte le righe dei CODINDIVID ripetuti nello stesso
+file, con Esito TENUTA/SCARTATA, Importi uguali alla tenuta SI/NO, foglio e
+riga di origine.
 
 Duplicati: stesso CODINDIVID nello stesso file (anche su fogli table1_x
 diversi); si tiene la prima riga nell'ordine dei fogli e delle righe.
@@ -52,7 +54,7 @@ indica il lettore usato per ogni file.
 Output su stdout (letto dalla macro VBA):
   OK|n_file|n_fogli|n_record_depurati|righe_matrice|table2_uguali(SI/NO)|secondi|
     tot_liquidato|tot_imposta|record_anno_non_numerico|n_letti|n_scartati|
-    n_beneficiari|n_scartati_con_importi_diversi
+    n_beneficiari|n_scartati_con_importi_diversi|percorso_csv_duplicati
   oppure  ERRORE|messaggio
 """
 import os
@@ -70,7 +72,6 @@ NOME_TABLE2 = 'table2_1'
 CAMPI = {'codindivid': 'CODINDIVID', 'anno': 'ANNO', 'mese': 'MESE', 'dt_cessz': 'DT_CESSZ',
          'imp_liquidato': 'IMP_LIQUIDATO', 'imp_imposta': 'IMP_IMPOSTA'}
 MAX_RIGHE_XLSX = 1_048_575
-MAX_DUPLICATI_XLSX = 200_000      # oltre: duplicati in <output>_duplicati.csv
 
 
 def _chiave(nome):
@@ -442,15 +443,19 @@ def main():
     n_benef = int(tutti['_benef'].sum())
     tutti = tutti.drop(columns='_benef')
 
-    duplicati = pd.concat([r['duplicati'] for r in ris], ignore_index=True)
-    nota_dup = ''
-    if len(duplicati) > MAX_DUPLICATI_XLSX:
-        # troppe righe per un foglio leggero: si scrivono in un CSV accanto all'output
-        csv_dup = os.path.splitext(a.output)[0] + '_duplicati.csv'
-        duplicati.to_csv(csv_dup, sep=';', decimal=',', index=False, encoding='utf-8-sig')
-        nota_dup = ('%d righe di duplicati: troppe per il foglio, sono nel file %s'
-                    % (len(duplicati), os.path.basename(csv_dup)))
-        duplicati = pd.DataFrame({'Nota': [nota_dup]})
+    # duplicati: sempre e solo in un CSV accanto all'output (mai nel file Excel);
+    # scritto anche se vuoto (solo intestazione), cosi' non resta quello di
+    # un'elaborazione precedente
+    col_dup = ['file_origine', 'codindivid', 'Esito', 'Importi uguali alla tenuta',
+               'foglio', 'riga', 'anno', 'mese', 'imp_liquidato', 'imp_imposta', 'anno_cessz']
+    duplicati = pd.concat([r['duplicati'] for r in ris], ignore_index=True) \
+        .reindex(columns=col_dup)
+    # righe dello stesso codice vicine (prima la tenuta, poi le scartate)
+    duplicati = duplicati.sort_values(['file_origine', 'codindivid'], kind='stable')
+    csv_dup = os.path.splitext(a.output)[0] + '_duplicati.csv'
+    tmp_dup = csv_dup + '.tmp'
+    duplicati.to_csv(tmp_dup, sep=';', decimal=',', index=False, encoding='utf-8-sig')
+    os.replace(tmp_dup, csv_dup)
     if len(matrice) > MAX_RIGHE_XLSX:
         raise RuntimeError('matrice di %d righe: troppe per Excel' % len(matrice))
 
@@ -477,7 +482,8 @@ def main():
             ['Righe della matrice table1', len(matrice)],
             ['table2 uguale in tutti i file', 'SI' if uguali else 'NO'],
             ['table2 copiata da', ris[0]['file']],
-            [nota_dup] if nota_dup else [],
+            ['Duplicati (tutte le righe dei CODINDIVID ripetuti)',
+             '%s (%d righe)' % (os.path.basename(csv_dup), len(duplicati))],
             [],
             ['File', 'Fogli table1_x', 'Record letti', 'Duplicati scartati',
              'di cui importi diversi', 'CODINDIVID vuoto', 'Record dopo depurazione',
@@ -497,8 +503,7 @@ def main():
                'riga': '0'}
     scrivi_xlsx([('table1', matrice, formati),
                  ('table2', rif or [['table2_1 non presente nel primo file']], {}),
-                 ('Info', info, {}),
-                 ('Duplicati', duplicati, formati)], a.output)
+                 ('Info', info, {})], a.output)
 
     if a.dettaglio:
         base = os.path.splitext(a.output)[0] + '_dettaglio'
@@ -509,7 +514,8 @@ def main():
         len(ris), sum(len(r['fogli']) for r in ris), n_record, len(matrice),
         'SI' if uguali else 'NO', time.time() - t0,
         tutti['imp_liquidato'].sum(), tutti['imp_imposta'].sum(),
-        sum(r['anno_non_numerico'] for r in ris), n_letti, n_scartati, n_benef, n_diversi))
+        sum(r['anno_non_numerico'] for r in ris), n_letti, n_scartati, n_benef, n_diversi)
+        + '|' + csv_dup)
 
 
 if __name__ == '__main__':
