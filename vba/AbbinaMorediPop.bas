@@ -207,6 +207,18 @@ Private Sub ScriviInfo(wb As Workbook, testo As String)
 End Sub
 
 '------------------------------------------------------------------------------
+' Ultima riga con dati del foglio "Abbinamento". Si guarda la colonna B
+' (Presenza, sempre compilata) oltre alla A: le righe "Solo moredi - ID non
+' decodificato" hanno il codice fiscale (A) vuoto e, se sono in fondo,
+' guardando solo la A verrebbero escluse da formule e riepilogo.
+Private Function UltimaRiga(ws As Worksheet) As Long
+    Dim ra As Long, rb As Long
+    ra = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    rb = ws.Cells(ws.Rows.Count, "B").End(xlUp).Row
+    UltimaRiga = IIf(ra > rb, ra, rb)
+End Function
+
+'------------------------------------------------------------------------------
 ' Formule sul foglio "Abbinamento" (una riga per soggetto, dalla riga 2):
 '   AW       mesi di fruizione nel 2026
 '   AX       beneficio mensile = onere (H) / mesi 2026 (AW)
@@ -230,7 +242,7 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
     Const COL_ONERE_MOREDI As String = "AF"   ' moredi.Onere 2026 (AF..AL = 2026..2032)
 
     Dim ultima As Long
-    ultima = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    ultima = UltimaRiga(ws)
     If ultima < 2 Then
         AggiungiFormuleBeneficio = "Formule beneficio: foglio Abbinamento vuoto, nessuna formula inserita."
         Exit Function
@@ -337,7 +349,7 @@ Private Function CreaRiepilogoAnni(wb As Workbook, ws As Worksheet) As String
     Const N_ONERI As Integer = 7
 
     Dim ultima As Long
-    ultima = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    ultima = UltimaRiga(ws)
     If ultima < 2 Then Exit Function
 
     Application.ScreenUpdating = False
@@ -364,7 +376,13 @@ Private Function CreaRiepilogoAnni(wb As Workbook, ws As Worksheet) As String
     ' 2. anni distinti (ordinati), piu' eventuale riga "(n.d.)" per le date mancanti
     Dim v As Variant, i As Long, anni As Object, nd As Long
     Set anni = CreateObject("Scripting.Dictionary")
-    v = ws.Range(COL_ANNO & "2:" & COL_ANNO & ultima).Value
+    If ultima = 2 Then
+        ' una sola riga: .Value darebbe un valore singolo, non una tabella
+        ReDim v(1 To 1, 1 To 1)
+        v(1, 1) = ws.Range(COL_ANNO & "2").Value
+    Else
+        v = ws.Range(COL_ANNO & "2:" & COL_ANNO & ultima).Value
+    End If
     For i = 1 To UBound(v, 1)
         ' VarType: numero = anno; testo vuoto, cella vuota o errore = data mancante
         Select Case VarType(v(i, 1))
