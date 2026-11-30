@@ -354,21 +354,23 @@ Test: 4 file, 15 fogli, 2.000.000 record -> ~25-30 s.
 - `vba/EstraiLiquidati.bas` - macro `EstraiLiquidati` (modulo `modEstraiLiquidati`)
 
 Strumento di controllo per la matrice di `AccodaTable1`. La macro chiede i
-file di origine (selezione multipla) e nome/posizione di un CSV, in cui
+file di origine (selezione multipla) e nome/posizione di un file Excel, in cui
 riversa **tutti** i record dei fogli `table1_x` con `IMP_LIQUIDATO > 0`,
-**senza depurazione dai duplicati** e senza aggregare:
+**senza depurazione dai duplicati** e senza aggregare.
 
-`file_origine | foglio | riga | colonne di table1_x tranne IMP_IMPOSTA |
-IMP_LIQUIDATO (numero) | anno_cessz`
+- foglio `Dati`: `file_origine | foglio | riga | colonne di table1_x tranne
+  IMP_IMPOSTA | IMP_LIQUIDATO | anno_cessz`; `riga` e' la riga Excel del
+  record nel foglio di origine; ANNO, MESE, IMP_LIQUIDATO, anno_cessz sono
+  numeri (anche se nel file sono testo), CODINDIVID, MATRICOLA, DT_CESSZ testo;
+  `anno_cessz` = primi 4 caratteri di `DT_CESSZ`
+- foglio `Pivot` (creato dalla macro): filtri `file_origine` e `anno_cessz`,
+  righe `ANNO` > `MESE`, valori somma di `IMP_LIQUIDATO` e numero di record
+- foglio `Info`: per file record letti, estratti, totale, lettore usato
+- oltre 1.048.575 record i dati vanno in `<output>.csv` (e niente pivot)
 
-- `riga` e' la riga Excel del record nel foglio di origine
-- i valori delle colonne sono come nel file; `IMP_LIQUIDATO` e' convertito
-  in numero (anche da testo `1.234,56`); `anno_cessz` = primi 4 caratteri di
-  `DT_CESSZ`
-- il messaggio finale riporta, in totale e per file, record letti, record
-  estratti e totale di IMP_LIQUIDATO, e i valori non numerici esclusi
-
-Confronto con la matrice: il numero di record estratti e il totale di
-IMP_LIQUIDATO coincidono con `beneficiari` e `imp_liquidato` della matrice
-solo se non ci sono duplicati; altrimenti la differenza e' data dai record
-scartati (vedi `<output>_duplicati.csv`).
+Confronto con la matrice: il numero di record e il totale di IMP_LIQUIDATO
+coincidono con `beneficiari` e `imp_liquidato` della matrice solo se non ci
+sono duplicati; altrimenti la differenza e' data dai record scartati (vedi
+`<output>_duplicati.csv` di AccodaTable1). Se lo stesso CODINDIVID compare
+in mesi diversi dello stesso file, la depurazione per CODINDIVID scarta
+pagamenti legittimi: in quel caso il criterio dei duplicati va rivisto.

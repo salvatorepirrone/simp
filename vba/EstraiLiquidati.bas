@@ -4,19 +4,23 @@ Attribute VB_Name = "modEstraiLiquidati"
 '
 ' Macro:
 '   EstraiLiquidati                 chiede i file di origine (selezione
-'                                   multipla) e nome/posizione del CSV, lancia
-'                                   python\estrai_liquidati.py
+'                                   multipla) e nome/posizione del file Excel,
+'                                   lancia python\estrai_liquidati.py, apre il
+'                                   risultato e crea la pivot
 '   ReimpostaPercorsoScriptEstrai   dimentica il percorso dello script
 '
-' Riversa in un unico CSV tutti i record dei fogli table1_x con
+' Riversa in un foglio Excel ("Dati") tutti i record dei fogli table1_x con
 ' IMP_LIQUIDATO > 0, SENZA depurazione dai duplicati e senza aggregare:
 '   file_origine | foglio | riga | colonne di table1_x tranne IMP_IMPOSTA |
 '   IMP_LIQUIDATO (numero) | anno_cessz (= primi 4 caratteri di DT_CESSZ)
+' poi crea il foglio "Pivot" (filtri file_origine e anno_cessz, righe ANNO >
+' MESE, valori somma di IMP_LIQUIDATO e numero di record). Foglio "Info" con
+' i totali per file. Oltre 1.048.575 record i dati vanno in <output>.csv.
 ' Lo script e' indipendente da accoda_table1.py: i totali del messaggio
 ' finale servono a controllare quelli della matrice.
 '
 ' PREREQUISITI:
-'   py -m pip install python-calamine
+'   py -m pip install python-calamine xlsxwriter openpyxl
 '==============================================================================
 Option Explicit
 
@@ -51,16 +55,27 @@ Sub EstraiLiquidati()
     End With
     SaveSetting REG_APP, REG_SEZ, "CartellaOrigine", Left(files(1), InStrRev(files(1), "\"))
 
-    ' nome e posizione del CSV
-    Dim outCsv As String
-    outCsv = ChiediCsv(Left(files(1), InStrRev(files(1), "\")))
-    If outCsv = "" Then Exit Sub
+    ' nome e posizione del file Excel
+    Dim outXlsx As String
+    outXlsx = ChiediOutput(Left(files(1), InStrRev(files(1), "\")))
+    If outXlsx = "" Then Exit Sub
+    For i = 1 To files.Count
+        If LCase(files(i)) = LCase(outXlsx) Then
+            MsgBox "L'output non puo' essere uno dei file di origine.", vbExclamation
+            Exit Sub
+        End If
+    Next i
 
     Dim py As String, script As String
     py = TrovaPython()
     If py = "" Then Exit Sub
     script = TrovaScript()
     If script = "" Then Exit Sub
+
+    Dim wb As Workbook
+    For Each wb In Workbooks
+        If LCase(wb.FullName) = LCase(outXlsx) Then wb.Close SaveChanges:=False
+    Next wb
 
     Dim tmp As String, elenco As String, logPath As String, errPath As String, batPath As String
     Dim f As Integer
@@ -83,7 +98,7 @@ Sub EstraiLiquidati()
     f = FreeFile
     Open batPath For Output As #f
     Print #f, "@echo off"
-    Print #f, """" & py & """ """ & script & """ """ & elenco & """ """ & outCsv & """" & _
+    Print #f, """" & py & """ """ & script & """ """ & elenco & """ """ & outXlsx & """" & _
               " 1> """ & logPath & """ 2> """ & errPath & """"
     Print #f, "if %ERRORLEVEL% NEQ 0 type """ & errPath & """ >> """ & logPath & """"
     Close #f
@@ -116,6 +131,13 @@ Sub EstraiLiquidati()
     Dim righe() As String, p() As String, q() As String, msg As String
     righe = Split(txt, vbCrLf)
     p = Split(righe(0), "|")
+
+    Dim wbOut As Workbook, esitoPivot As String
+    Set wbOut = Workbooks.Open(outXlsx)
+    Application.StatusBar = "Creazione tabella pivot..."
+    esitoPivot = CreaPivotDati(wbOut)
+    Application.StatusBar = False
+
     msg = "Record letti (fogli table1_x): " & N(Campo(p, 2)) & vbCrLf
     msg = msg & "Record con IMP_LIQUIDATO > 0 estratti: " & N(Campo(p, 3)) & vbCrLf
     msg = msg & "Totale IMP_LIQUIDATO estratto: " & Format(Val(Campo(p, 4)), "#,##0.00") & vbCrLf
@@ -130,7 +152,7 @@ Sub EstraiLiquidati()
                   N(Campo(q, 4)) & ", totale " & Format(Val(Campo(q, 5)), "#,##0.00") & vbCrLf
         End If
     Next i
-    msg = msg & vbCrLf & "CSV: " & outCsv & vbCrLf & "Tempo Python: " & Campo(p, 6) & " s"
+    msg = msg & vbCrLf & esitoPivot & vbCrLf & "Tempo Python: " & Campo(p, 6) & " s"
     MsgBox msg, vbInformation, "Verifica IMP_LIQUIDATO > 0"
 End Sub
 
@@ -141,17 +163,18 @@ Sub ReimpostaPercorsoScriptEstrai()
 End Sub
 
 '------------------------------------------------------------------------------
-Private Function ChiediCsv(cartella As String) As String
+Private Function ChiediOutput(cartella As String) As String
     Dim proposta As Variant, scelta As Variant, fso As Object
     Set fso = CreateObject("Scripting.FileSystemObject")
     proposta = GetSetting(REG_APP, REG_SEZ, "Output", "")
-    If proposta = "" Then proposta = cartella & "Liquidati_maggiori_di_zero.csv"
+    If LCase(Right(proposta, 4)) = ".csv" Then proposta = Left(proposta, Len(proposta) - 4) & ".xlsx"
+    If proposta = "" Then proposta = cartella & "Liquidati_maggiori_di_zero.xlsx"
     Do
         scelta = Application.GetSaveAsFilename(InitialFileName:=proposta, _
-            FileFilter:="File CSV (*.csv), *.csv", _
-            Title:="Nome e posizione del file CSV")
+            FileFilter:="Cartella di lavoro Excel (*.xlsx), *.xlsx", _
+            Title:="Nome e posizione del file di output")
         If VarType(scelta) = vbBoolean Then Exit Function   ' Annulla
-        If LCase(Right(scelta, 4)) <> ".csv" Then scelta = scelta & ".csv"
+        If LCase(Right(scelta, 5)) <> ".xlsx" Then scelta = scelta & ".xlsx"
         If LCase(Left(scelta, 4)) = "http" Then
             MsgBox "Scegli una cartella locale o sincronizzata con OneDrive, non un indirizzo web.", vbExclamation
         ElseIf fso.FileExists(scelta) Then
@@ -163,7 +186,78 @@ Private Function ChiediCsv(cartella As String) As String
         proposta = scelta
     Loop
     SaveSetting REG_APP, REG_SEZ, "Output", CStr(scelta)
-    ChiediCsv = CStr(scelta)
+    ChiediOutput = CStr(scelta)
+End Function
+
+'------------------------------------------------------------------------------
+' Foglio "Pivot" (primo foglio) con una tabella pivot sul foglio "Dati":
+'   filtri:  file_origine, anno_cessz
+'   righe:   ANNO > MESE (mesi compressi, si aprono con +)
+'   valori:  somma di IMP_LIQUIDATO, numero di record (= beneficiari: tutti
+'            i record di "Dati" hanno IMP_LIQUIDATO > 0)
+' Poi salva il file. Restituisce una riga per il messaggio finale.
+Private Function CreaPivotDati(wb As Workbook) As String
+    Dim wsD As Worksheet, wsP As Worksheet, rng As Range, ultima As Long, ultCol As Long
+    Dim pc As PivotCache, pt As PivotTable, nome As Variant
+
+    Set wsD = wb.Worksheets("Dati")
+    ultima = wsD.Cells(wsD.Rows.Count, "A").End(xlUp).Row
+    If ultima < 2 Or Not IsNumeric(wsD.Range("C2").Value) Or IsEmpty(wsD.Range("C2").Value) Then
+        CreaPivotDati = "Pivot non creata: nessun record nel foglio Dati (vedi foglio Info)."
+        Exit Function
+    End If
+    ultCol = wsD.Cells(1, wsD.Columns.Count).End(xlToLeft).Column
+    Set rng = wsD.Range(wsD.Cells(1, 1), wsD.Cells(ultima, ultCol))
+
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    wb.Worksheets("Pivot").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+
+    Set wsP = wb.Worksheets.Add(Before:=wb.Worksheets(1))
+    wsP.Name = "Pivot"
+    Set pc = wb.PivotCaches.Create(SourceType:=xlDatabase, _
+        SourceData:="Dati!" & rng.Address(ReferenceStyle:=xlR1C1))
+    Set pt = pc.CreatePivotTable(TableDestination:=wsP.Range("A3"), TableName:="PivotLiquidati")
+
+    pt.ManualUpdate = True
+    For Each nome In Array("file_origine", "anno_cessz")
+        pt.PivotFields(nome).Orientation = xlPageField
+    Next nome
+    With pt.PivotFields("ANNO")
+        .Orientation = xlRowField
+        .Position = 1
+    End With
+    With pt.PivotFields("MESE")
+        .Orientation = xlRowField
+        .Position = 2
+    End With
+    With pt.AddDataField(pt.PivotFields("IMP_LIQUIDATO"), "Tot IMP_LIQUIDATO", xlSum)
+        .NumberFormat = "#,##0.00"
+    End With
+    With pt.AddDataField(pt.PivotFields("IMP_LIQUIDATO"), "N. record", xlCount)
+        .NumberFormat = "#,##0"
+    End With
+    pt.RowAxisLayout xlCompactRow
+    pt.ManualUpdate = False
+
+    On Error Resume Next
+    pt.PivotFields("ANNO").ShowDetail = False   ' mesi compressi
+    On Error GoTo 0
+
+    wsP.Range("A1").Value = "Pivot sul foglio Dati: record con IMP_LIQUIDATO > 0, senza depurazione dai duplicati"
+    wsP.Range("A1").Font.Bold = True
+    wsP.Columns("A:D").ColumnWidth = 20
+    wsP.Activate
+    wsP.Range("A1").Select
+    Application.ScreenUpdating = True
+
+    Application.DisplayAlerts = False
+    wb.Save
+    Application.DisplayAlerts = True
+    CreaPivotDati = "Foglio Pivot creato su " & Format(ultima - 1, "#,##0") & " record."
 End Function
 
 '------------------------------------------------------------------------------
