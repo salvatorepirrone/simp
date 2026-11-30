@@ -27,6 +27,9 @@ Attribute VB_Name = "modAbbinaMorediPop"
 '   nascita e sesso da moredi o, se mancano, dal codice fiscale.
 '   Le righe con data requisito anteriore al 01/01/2026 vanno nel foglio
 '   "Requisito prima del 2026" (stesse colonne).
+'   Dopo l'apertura la macro aggiunge al foglio "Abbinamento" le formule
+'   (vedi AggiungiFormuleBeneficio): AW mesi 2026, AX beneficio mensile,
+'   AY:BE mesi 2027-2033, BF:BM onere 2026-2033; poi salva il file.
 '   (esclusi: da pop il CF e onere1; da moredi Id Univoco, Patronato, Ufficio,
 '   Regione, Provincia, Sede, Fonte, Descrizione Prodotto)
 '   date dd/mm/aaaa, oneri con separatore delle migliaia e senza decimali
@@ -126,7 +129,14 @@ Sub AbbinaMorediPop()
     ' 13 righe_requisito_prima_2026 | 14 righe_senza_data_requisito
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
-    Workbooks.Open outXlsx
+    Dim wbOut As Workbook, esitoFormule As String
+    Set wbOut = Workbooks.Open(outXlsx)
+    Application.StatusBar = "Inserimento formule mesi / beneficio / oneri..."
+    esitoFormule = AggiungiFormuleBeneficio(wbOut.Worksheets("Abbinamento"))
+    Application.StatusBar = False
+    Application.DisplayAlerts = False
+    wbOut.Save
+    Application.DisplayAlerts = True
 
     Dim msg As String
     msg = "MOREDI: " & N(Campo(p, 1)) & " righe, di cui " & N(Campo(p, 2)) & _
@@ -141,10 +151,103 @@ Sub AbbinaMorediPop()
     msg = msg & "Righe nel file: " & N(Campo(p, 10)) & " - tempo Python: " & Campo(p, 11) & " s" & vbCrLf
     msg = msg & "   nel foglio ""Requisito prima del 2026"": " & N(Campo(p, 13)) & vbCrLf
     msg = msg & "   senza data requisito (nascita non determinabile): " & N(Campo(p, 14)) & vbCrLf & vbCrLf
+    msg = msg & esitoFormule & vbCrLf & vbCrLf
     ' MsgBox mostra al massimo ~1000 caratteri: il dettaglio dei fogli puo' essere lungo
     msg = msg & "Dettaglio: " & Left(Campo(p, 12), 900 - Len(msg))
     MsgBox msg, vbInformation, "Abbinamento moredi / pop"
 End Sub
+
+'------------------------------------------------------------------------------
+' Formule sul foglio "Abbinamento" (una riga per soggetto, dalla riga 2):
+'   AW       mesi di fruizione nel 2026
+'   AX       beneficio mensile = onere (H) / mesi 2026 (AW)
+'   AY:BE    mesi di fruizione 2027 ... 2033
+'   BF:BM    onere 2026 ... 2033 = beneficio mensile (AX) x mesi dell'anno
+' Fine fruizione = la minore tra data requisito vecchiaia (C) e data di
+' cessazione del beneficio (G); se cade il giorno 1 di un mese, quel mese non
+' si conta. Mesi nell'anno A:
+'   MAX(0; MIN(12; (ANNO(fine)-A)*12 + MESE(fine) - SE(GIORNO(fine)=1;1;0)))
+' (inizio sempre il 1/1 dell'anno: 1/1/2026 per il 2026).
+' Restituisce una riga di testo per il messaggio finale.
+Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
+    Const COL_REQ As String = "C"        ' data requisito vecchiaia
+    Const COL_CESS As String = "G"       ' data cessazione beneficio
+    Const COL_ONERE As String = "H"      ' onere 2026
+    Const ANNO_INIZIO As Integer = 2026
+    Const N_ANNI As Integer = 8          ' 2026..2033
+
+    Dim ultima As Long
+    ultima = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    If ultima < 2 Then
+        AggiungiFormuleBeneficio = "Formule beneficio: foglio Abbinamento vuoto, nessuna formula inserita."
+        Exit Function
+    End If
+    If Len(ws.Range("AW1").Value) > 0 Then
+        AggiungiFormuleBeneficio = "ATTENZIONE: la colonna AW e' gia' occupata (""" & ws.Range("AW1").Value & _
+            """): formule NON inserite. Probabilmente il file pop ha piu' colonne del previsto."
+        Exit Function
+    End If
+
+    ' colonne dei mesi: AW per il 2026, poi AY..BE per 2027..2033
+    ' colonne degli oneri: BF..BM per 2026..2033
+    Dim colMesi(1 To 8) As Long, colOnere(1 To 8) As Long, k As Integer
+    colMesi(1) = ws.Range("AW1").Column
+    For k = 2 To N_ANNI
+        colMesi(k) = ws.Range("AY1").Column + (k - 2)
+    Next k
+    For k = 1 To N_ANNI
+        colOnere(k) = ws.Range("BF1").Column + (k - 1)
+    Next k
+
+    Dim fine As String, anno As Integer, rng As Range
+    fine = "MIN($" & COL_REQ & "2,$" & COL_CESS & "2)"
+
+    Application.ScreenUpdating = False
+    Application.Calculation = xlCalculationManual
+
+    For k = 1 To N_ANNI
+        anno = ANNO_INIZIO + k - 1
+        ws.Cells(1, colMesi(k)).Value = "Mesi " & anno
+        Set rng = ws.Range(ws.Cells(2, colMesi(k)), ws.Cells(ultima, colMesi(k)))
+        rng.Formula = "=MAX(0,MIN(12,(YEAR(" & fine & ")-" & anno & ")*12+MONTH(" & fine & _
+                      ")-IF(DAY(" & fine & ")=1,1,0)))"
+        rng.NumberFormat = "0"
+    Next k
+
+    ws.Range("AX1").Value = "Beneficio mensile"
+    With ws.Range("AX2:AX" & ultima)
+        .Formula = "=IF($AW2>0,$" & COL_ONERE & "2/$AW2,0)"
+        .NumberFormat = "#,##0"
+    End With
+
+    Dim letMesi As String
+    For k = 1 To N_ANNI
+        anno = ANNO_INIZIO + k - 1
+        ws.Cells(1, colOnere(k)).Value = "Onere " & anno & " calcolato"
+        letMesi = Split(ws.Cells(1, colMesi(k)).Address(True, False), "$")(0)
+        With ws.Range(ws.Cells(2, colOnere(k)), ws.Cells(ultima, colOnere(k)))
+            .Formula = "=$AX2*" & letMesi & "2"
+            .NumberFormat = "#,##0"
+        End With
+    Next k
+
+    ' intestazioni come le altre, filtro esteso alle nuove colonne
+    ws.Range("A1").Copy
+    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ANNI))).PasteSpecial xlPasteFormats
+    Application.CutCopyMode = False
+    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ANNI))).ColumnWidth = 13
+    If ws.AutoFilterMode Then ws.AutoFilterMode = False
+    ws.Range(ws.Cells(1, 1), ws.Cells(ultima, colOnere(N_ANNI))).AutoFilter
+
+    Application.Calculation = xlCalculationAutomatic
+    Application.ScreenUpdating = True
+    ws.Activate
+    ws.Range("A1").Select
+
+    AggiungiFormuleBeneficio = "Formule beneficio inserite su " & Format(ultima - 1, "#,##0") & _
+        " righe (AW:BM). Colonne usate: C=""" & ws.Range(COL_REQ & "1").Value & _
+        """, G=""" & ws.Range(COL_CESS & "1").Value & """, H=""" & ws.Range(COL_ONERE & "1").Value & """"
+End Function
 
 ' Dimentica il percorso dello script ricordato (utile se lo sposti)
 Sub ReimpostaPercorsoScriptAbbina()

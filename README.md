@@ -201,6 +201,17 @@ Output, foglio `Abbinamento` (filtri attivi):
   requisito contributivo di 20 anni si assume posseduto.
 - le righe con data requisito **anteriore al 01/01/2026** vanno nel foglio
   `Requisito prima del 2026` (stesse colonne)
+- formule aggiunte dalla macro VBA sul foglio `Abbinamento` (poi il file
+  viene salvato). Fine fruizione = la minore tra data requisito (col. C) e
+  data di cessazione del beneficio (col. G); se cade il giorno 1 di un
+  mese, quel mese non si conta; inizio sempre il 1/1 dell'anno.
+  - `AW` mesi di fruizione 2026:
+    `=MAX(0,MIN(12,(YEAR(fine)-2026)*12+MONTH(fine)-IF(DAY(fine)=1,1,0)))`
+  - `AX` beneficio mensile = onere (col. H) / mesi 2026 (0 se i mesi sono 0)
+  - `AY:BE` mesi di fruizione 2027 ... 2033 (stessa formula)
+  - `BF:BM` onere 2026 ... 2033 = `AX` x mesi dell'anno (BF usa AW, BG usa AY, ...)
+  - se la colonna AW e' gia' occupata le formule non vengono inserite e il
+    messaggio finale lo segnala
 - non riportati: da pop la colonna del codice fiscale (c'e' gia' la prima
   colonna) e `onere1`; da moredi `Id Univoco`, `Patronato`, `Ufficio`,
   `Regione`, `Provincia`, `Sede`, `Fonte`, `Descrizione Prodotto`
