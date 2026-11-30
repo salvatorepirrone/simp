@@ -131,7 +131,7 @@ Sub AccodaRate()
     ' Risposta di Python (indici dell'array p dopo lo Split):
     '  0 OK | 1 n_file | 2 righe_lette | 3 record | 4 rata1 | 5 rata2 | 6 rata3 |
     '  7 tot_lordo | 8 tot_netto | 9 secondi | 10 non_numerici | 11 date_non_valide |
-    ' 12 rate_escluse_lordo_non_positivo
+    ' 12 rate_escluse_lordo_non_positivo | 13 anni_corretti | 14 anni_anomali_non_corretti
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
 
@@ -155,6 +155,14 @@ Sub AccodaRate()
     End If
     If Val(Campo(p, 11)) > 0 Then
         msg = msg & "ATTENZIONE: date di decorrenza non interpretabili: " & N(Campo(p, 11)) & vbCrLf
+    End If
+    If Val(Campo(p, 13)) > 0 Then
+        msg = msg & "Anni di pagamento > 2032 corretti (rata 2/3 = anno rata precedente + 1): " & _
+              N(Campo(p, 13)) & vbCrLf
+    End If
+    If Val(Campo(p, 14)) > 0 Then
+        msg = msg & "ATTENZIONE: anni di pagamento > 2032 non correggibili: " & N(Campo(p, 14)) & _
+              " (vedi foglio Info)" & vbCrLf
     End If
     msg = msg & vbCrLf & esitoPivot & vbCrLf & "Tempo Python: " & Campo(p, 9) & " s"
     MsgBox msg, vbInformation, "Accodamento rate"

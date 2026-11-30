@@ -400,7 +400,12 @@ Output:
   Netto | Anno pagamento | rata`, una riga per rata. Le rate 2 e 3 diventano
   righe in piu' (Codice fiscale e Data decorrenza ripetuti, `rata` = 2 o 3).
   **Filtro: si tengono solo i record con Lordo > 0**; quelli con Lordo vuoto,
-  zero o negativo vengono esclusi e contati (messaggio finale e foglio Info). Importi e anno convertiti in numero (anche `1.234,56`), data
+  zero o negativo vengono esclusi e contati (messaggio finale e foglio Info).
+  **Anno pagamento anomalo (> 2032)**: per le rate 2 e 3 diventa l'anno della
+  rata precedente + 1 (gia' corretto, se lo era; vale anche se la rata
+  precedente e' esclusa dal filtro). Non si corregge la rata 1, ne' una rata
+  la cui precedente non ha un anno valido: restano com'erano e sono contate
+  (costante `ANNO_MAX` nello script). Importi e anno convertiti in numero (anche `1.234,56`), data
   di decorrenza in data (`gg/mm/aaaa`, data Excel, `aaaa-mm-gg`, `aaaammgg`,
   `aaaa-mm` = giorno 1).
 - `Pivot` (creato dalla macro): filtro `nome file`, righe `Anno pagamento`,

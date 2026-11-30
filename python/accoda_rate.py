@@ -27,6 +27,9 @@ Output, foglio "Dati" (una riga per rata):
     ripetuti, se il file ha quelle colonne
   - FILTRO: si tengono solo i record con Lordo > 0; quelli con Lordo vuoto,
     zero o negativo vengono esclusi e contati (foglio Info)
+  - Anno pagamento > ANNO_MAX (2032) = anomalo: per le rate 2 e 3 diventa
+    l'anno della rata precedente + 1 (gia' corretto, se lo era); la rata 1
+    non si corregge. Correzioni e anomalie contate nel foglio Info.
   Lordo/Netto e Anno convertiti in numero anche se salvati come testo
   (anche 1.234,56); Data decorrenza convertita in data (data Excel,
   gg/mm/aaaa, aaaa-mm-gg, aaaammgg, aaaa-mm = giorno 1).
@@ -37,7 +40,8 @@ Oltre 1.048.575 record i dati vanno in <output>.csv (e niente pivot).
 
 Output su stdout (letto dalla macro VBA):
   OK|n_file|righe_lette|record|rata1|rata2|rata3|tot_lordo|tot_netto|secondi|
-    valori_non_numerici|date_non_valide|rate_escluse_lordo_non_positivo
+    valori_non_numerici|date_non_valide|rate_escluse_lordo_non_positivo|
+    anni_corretti|anni_anomali_non_corretti
   oppure  ERRORE|messaggio
 """
 import os
@@ -51,6 +55,7 @@ import traceback
 from concurrent.futures import ProcessPoolExecutor
 
 MAX_RIGHE_XLSX = 1_048_575
+ANNO_MAX = 2032      # anno di pagamento oltre questo valore = anomalo
 TESTATA = ['nome file', 'Codice fiscale', 'Data decorrenza pagamento', 'Lordo', 'Netto',
            'Anno pagamento', 'rata']
 
@@ -252,7 +257,7 @@ def elabora(path):
     nome_file = os.path.basename(path)
     fogli, leggi, lettore = apri(path)
     righe_out, info = [], []
-    non_num = date_ko = esclusi_tot = 0
+    non_num = date_ko = esclusi_tot = corretti_tot = anomali_tot = 0
     for f in fogli:
         righe = leggi(f)
         h = None
@@ -283,7 +288,7 @@ def elabora(path):
                     raise ValueError('%s / %s: manca la colonna %s rata %d'
                                      % (nome_file, f, {'anno': 'Anno pagamento'}.get(campo, campo.capitalize()), r))
         conta = {r: 0 for r in rate}
-        lette = esclusi = 0
+        lette = esclusi = anni_corretti = anni_anomali = 0
         lordo_tot = netto_tot = 0.0
 
         def cella(riga, chiave):
@@ -299,6 +304,7 @@ def elabora(path):
             if dec is False:
                 date_ko += 1
                 dec = None
+            anno_prec = None              # anno (gia' corretto) della rata precedente
             for r in rate:
                 valori = []
                 for campo in ('lordo', 'netto', 'anno'):
@@ -311,10 +317,26 @@ def elabora(path):
                 # rata 2 o 3 del tutto assente: nessun record e nessun conteggio
                 if r > 1 and not any(v not in (None, 0.0) for v in valori):
                     continue
+                # anno anomalo (> ANNO_MAX): per le rate 2 e 3 diventa l'anno della
+                # rata precedente + 1; la rata 1, o una rata la cui precedente non
+                # ha un anno valido, non si puo' correggere e viene solo segnalata
+                stato_anno = ''
+                if anno is not None and anno > ANNO_MAX:
+                    if r > 1 and anno_prec is not None:
+                        anno = anno_prec + 1
+                        stato_anno = 'corretto'
+                    else:
+                        stato_anno = 'anomalo'
+                # solo un anno valido (<= ANNO_MAX) fa da riferimento per la rata dopo
+                anno_prec = anno if anno is not None and anno <= ANNO_MAX else None
                 # si tengono solo i record con importo lordo positivo
                 if lordo is None or lordo <= 0:
                     esclusi += 1
                     continue
+                if stato_anno == 'corretto':
+                    anni_corretti += 1
+                elif stato_anno == 'anomalo':
+                    anni_anomali += 1
                 if anno is not None and anno.is_integer():
                     anno = int(anno)
                 righe_out.append([nome_file, codice, dec, lordo, netto, anno, r])
@@ -322,13 +344,17 @@ def elabora(path):
                 lordo_tot += lordo or 0.0
                 netto_tot += netto or 0.0
         esclusi_tot += esclusi
+        corretti_tot += anni_corretti
+        anomali_tot += anni_anomali
         info.append({'file': nome_file, 'foglio': f, 'lette': lette, 'esclusi': esclusi,
+                     'anni_corretti': anni_corretti, 'anni_anomali': anni_anomali,
                      'rate_col': len(rate),
                      'conta': conta, 'lordo': lordo_tot, 'netto': netto_tot, 'lettore': lettore})
     if not info:
         raise ValueError('%s: nessun foglio con la colonna "Codice fiscale"' % nome_file)
     return {'file': nome_file, 'righe': righe_out, 'info': info,
-            'non_num': non_num, 'date_ko': date_ko, 'esclusi': esclusi_tot}
+            'non_num': non_num, 'date_ko': date_ko, 'esclusi': esclusi_tot,
+            'anni_corretti': corretti_tot, 'anni_anomali': anomali_tot}
 
 
 def _worker(path):
@@ -453,6 +479,8 @@ def main():
     non_num = sum(r['non_num'] for r in ris)
     date_ko = sum(r['date_ko'] for r in ris)
     esclusi = sum(r['esclusi'] for r in ris)
+    corretti = sum(r['anni_corretti'] for r in ris)
+    anomali = sum(r['anni_anomali'] for r in ris)
 
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
             ['File', len(ris)],
@@ -464,19 +492,26 @@ def main():
             ['Totale Netto', netto],
             ['Valori di lordo/netto/anno non numerici (lasciati vuoti)', non_num],
             ['Date di decorrenza non interpretabili (lasciate vuote)', date_ko],
+            ['Anni di pagamento > %d corretti (rata 2/3 = anno rata precedente + 1)'
+             % ANNO_MAX, corretti],
+            ['Anni di pagamento > %d NON correggibili (rata 1, o rata precedente senza anno valido)'
+             % ANNO_MAX, anomali],
             [],
             ['File', 'Foglio', 'Righe lette', 'Rate escluse (Lordo <= 0)', 'Rate nel file', 'Record rata 1',
-             'Record rata 2', 'Record rata 3', 'Lordo', 'Netto', 'Lettore']]
+             'Record rata 2', 'Record rata 3', 'Lordo', 'Netto', 'Lettore',
+             'Anni corretti', 'Anni anomali non corretti']]
     for r in ris:
         for i in r['info']:
             info.append([i['file'], i['foglio'], i['lette'], i['esclusi'], i['rate_col'],
                          i['conta'].get(1, 0), i['conta'].get(2, 0), i['conta'].get(3, 0),
-                         i['lordo'], i['netto'], i['lettore']])
+                         i['lordo'], i['netto'], i['lettore'],
+                         i['anni_corretti'], i['anni_anomali']])
     scrivi(a.output, righe, info)
 
     print('OK|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%.1f|%d|%d' % (
         len(ris), lette, len(righe), per_rata[1], per_rata[2], per_rata[3],
-        lordo, netto, time.time() - t0, non_num, date_ko) + '|%d' % esclusi)
+        lordo, netto, time.time() - t0, non_num, date_ko)
+        + '|%d|%d|%d' % (esclusi, corretti, anomali))
 
 
 if __name__ == '__main__':
