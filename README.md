@@ -398,9 +398,9 @@ Output:
 
 - `Dati`: `nome file | Codice fiscale | Data decorrenza pagamento | Lordo |
   Netto | Anno pagamento | rata`, una riga per rata. Le rate 2 e 3 diventano
-  righe in piu' (Codice fiscale e Data decorrenza ripetuti, `rata` = 2 o 3)
-  solo se la persona ha quella rata (lordo, netto o anno valorizzati e non
-  tutti zero). Importi e anno convertiti in numero (anche `1.234,56`), data
+  righe in piu' (Codice fiscale e Data decorrenza ripetuti, `rata` = 2 o 3).
+  **Filtro: si tengono solo i record con Lordo > 0**; quelli con Lordo vuoto,
+  zero o negativo vengono esclusi e contati (messaggio finale e foglio Info). Importi e anno convertiti in numero (anche `1.234,56`), data
   di decorrenza in data (`gg/mm/aaaa`, data Excel, `aaaa-mm-gg`, `aaaammgg`,
   `aaaa-mm` = giorno 1).
 - `Pivot` (creato dalla macro): filtro `nome file`, righe `Anno pagamento`,

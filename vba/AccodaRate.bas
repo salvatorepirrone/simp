@@ -19,8 +19,8 @@ Attribute VB_Name = "modAccodaRate"
 '   Dati   nome file | Codice fiscale | Data decorrenza pagamento | Lordo |
 '          Netto | Anno pagamento | rata
 '          una riga per rata: le rate 2 e 3 diventano righe in piu' (con
-'          Codice fiscale e Data decorrenza ripetuti) se la persona ha
-'          quella rata (lordo, netto o anno valorizzati e diversi da zero)
+'          Codice fiscale e Data decorrenza ripetuti). Si tengono SOLO i
+'          record con Lordo > 0 (gli altri sono esclusi e contati)
 '   Pivot  (creato dalla macro, primo foglio) filtro nome file, righe Anno
 '          pagamento, colonne rata, valori somma di Lordo e Netto e numero
 '          di record
@@ -130,7 +130,8 @@ Sub AccodaRate()
 
     ' Risposta di Python (indici dell'array p dopo lo Split):
     '  0 OK | 1 n_file | 2 righe_lette | 3 record | 4 rata1 | 5 rata2 | 6 rata3 |
-    '  7 tot_lordo | 8 tot_netto | 9 secondi | 10 non_numerici | 11 date_non_valide
+    '  7 tot_lordo | 8 tot_netto | 9 secondi | 10 non_numerici | 11 date_non_valide |
+    ' 12 rate_escluse_lordo_non_positivo
     Dim p() As String
     p = Split(Split(txt, vbCrLf)(0), "|")
 
@@ -143,7 +144,8 @@ Sub AccodaRate()
     Dim msg As String
     msg = "File elaborati: " & N(Campo(p, 1)) & vbCrLf
     msg = msg & "Righe lette: " & N(Campo(p, 2)) & vbCrLf
-    msg = msg & "Record prodotti (una riga per rata): " & N(Campo(p, 3)) & vbCrLf
+    msg = msg & "Rate escluse (Lordo vuoto, zero o negativo): " & N(Campo(p, 12)) & vbCrLf
+    msg = msg & "Record prodotti (una riga per rata, Lordo > 0): " & N(Campo(p, 3)) & vbCrLf
     msg = msg & "   rata 1: " & N(Campo(p, 4)) & " - rata 2: " & N(Campo(p, 5)) & _
                 " - rata 3: " & N(Campo(p, 6)) & vbCrLf & vbCrLf
     msg = msg & "Totale Lordo: " & Format(Val(Campo(p, 7)), "#,##0.00") & vbCrLf

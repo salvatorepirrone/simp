@@ -22,10 +22,11 @@ con maiuscole/spazi diversi.
 Output, foglio "Dati" (una riga per rata):
   nome file | Codice fiscale | Data decorrenza pagamento | Lordo | Netto |
   Anno pagamento | rata
-  - rata 1: sempre (una riga per ogni riga del file)
+  - rata 1: una riga per ogni riga del file
   - rata 2 e 3: una riga in piu', con Codice fiscale e Data decorrenza
-    ripetuti, solo se il file ha quelle colonne E la persona ha quella rata
-    (almeno uno tra lordo, netto, anno valorizzato e diverso da zero)
+    ripetuti, se il file ha quelle colonne
+  - FILTRO: si tengono solo i record con Lordo > 0; quelli con Lordo vuoto,
+    zero o negativo vengono esclusi e contati (foglio Info)
   Lordo/Netto e Anno convertiti in numero anche se salvati come testo
   (anche 1.234,56); Data decorrenza convertita in data (data Excel,
   gg/mm/aaaa, aaaa-mm-gg, aaaammgg, aaaa-mm = giorno 1).
@@ -36,7 +37,7 @@ Oltre 1.048.575 record i dati vanno in <output>.csv (e niente pivot).
 
 Output su stdout (letto dalla macro VBA):
   OK|n_file|righe_lette|record|rata1|rata2|rata3|tot_lordo|tot_netto|secondi|
-    valori_non_numerici|date_non_valide
+    valori_non_numerici|date_non_valide|rate_escluse_lordo_non_positivo
   oppure  ERRORE|messaggio
 """
 import os
@@ -251,7 +252,7 @@ def elabora(path):
     nome_file = os.path.basename(path)
     fogli, leggi, lettore = apri(path)
     righe_out, info = [], []
-    non_num = date_ko = 0
+    non_num = date_ko = esclusi_tot = 0
     for f in fogli:
         righe = leggi(f)
         h = None
@@ -282,7 +283,7 @@ def elabora(path):
                     raise ValueError('%s / %s: manca la colonna %s rata %d'
                                      % (nome_file, f, {'anno': 'Anno pagamento'}.get(campo, campo.capitalize()), r))
         conta = {r: 0 for r in rate}
-        lette = 0
+        lette = esclusi = 0
         lordo_tot = netto_tot = 0.0
 
         def cella(riga, chiave):
@@ -307,8 +308,12 @@ def elabora(path):
                         v = None
                     valori.append(v)
                 lordo, netto, anno = valori
-                # rata 1 sempre; rate 2 e 3 solo se valorizzate e non tutte zero
+                # rata 2 o 3 del tutto assente: nessun record e nessun conteggio
                 if r > 1 and not any(v not in (None, 0.0) for v in valori):
+                    continue
+                # si tengono solo i record con importo lordo positivo
+                if lordo is None or lordo <= 0:
+                    esclusi += 1
                     continue
                 if anno is not None and anno.is_integer():
                     anno = int(anno)
@@ -316,12 +321,14 @@ def elabora(path):
                 conta[r] += 1
                 lordo_tot += lordo or 0.0
                 netto_tot += netto or 0.0
-        info.append({'file': nome_file, 'foglio': f, 'lette': lette, 'rate_col': len(rate),
+        esclusi_tot += esclusi
+        info.append({'file': nome_file, 'foglio': f, 'lette': lette, 'esclusi': esclusi,
+                     'rate_col': len(rate),
                      'conta': conta, 'lordo': lordo_tot, 'netto': netto_tot, 'lettore': lettore})
     if not info:
         raise ValueError('%s: nessun foglio con la colonna "Codice fiscale"' % nome_file)
     return {'file': nome_file, 'righe': righe_out, 'info': info,
-            'non_num': non_num, 'date_ko': date_ko}
+            'non_num': non_num, 'date_ko': date_ko, 'esclusi': esclusi_tot}
 
 
 def _worker(path):
@@ -445,29 +452,31 @@ def main():
     netto = sum(x[4] or 0 for x in righe)
     non_num = sum(r['non_num'] for r in ris)
     date_ko = sum(r['date_ko'] for r in ris)
+    esclusi = sum(r['esclusi'] for r in ris)
 
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
             ['File', len(ris)],
             ['Righe lette', lette],
-            ['Record prodotti (una riga per rata)', len(righe)],
+            ['Rate escluse perche\' con Lordo vuoto, zero o negativo', esclusi],
+            ['Record prodotti (una riga per rata, Lordo > 0)', len(righe)],
             ['  rata 1 / 2 / 3', '%d / %d / %d' % (per_rata[1], per_rata[2], per_rata[3])],
             ['Totale Lordo', lordo],
             ['Totale Netto', netto],
             ['Valori di lordo/netto/anno non numerici (lasciati vuoti)', non_num],
             ['Date di decorrenza non interpretabili (lasciate vuote)', date_ko],
             [],
-            ['File', 'Foglio', 'Righe lette', 'Rate nel file', 'Record rata 1',
+            ['File', 'Foglio', 'Righe lette', 'Rate escluse (Lordo <= 0)', 'Rate nel file', 'Record rata 1',
              'Record rata 2', 'Record rata 3', 'Lordo', 'Netto', 'Lettore']]
     for r in ris:
         for i in r['info']:
-            info.append([i['file'], i['foglio'], i['lette'], i['rate_col'],
+            info.append([i['file'], i['foglio'], i['lette'], i['esclusi'], i['rate_col'],
                          i['conta'].get(1, 0), i['conta'].get(2, 0), i['conta'].get(3, 0),
                          i['lordo'], i['netto'], i['lettore']])
     scrivi(a.output, righe, info)
 
     print('OK|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%.1f|%d|%d' % (
         len(ris), lette, len(righe), per_rata[1], per_rata[2], per_rata[3],
-        lordo, netto, time.time() - t0, non_num, date_ko))
+        lordo, netto, time.time() - t0, non_num, date_ko) + '|%d' % esclusi)
 
 
 if __name__ == '__main__':
