@@ -345,3 +345,30 @@ Output:
   beneficiari, totali, confronto di `table2_1`, lettore usato.
 
 Test: 4 file, 15 fogli, 2.000.000 record -> ~25-30 s.
+
+---
+
+# Verifica: estrazione dei record con IMP_LIQUIDATO > 0
+
+- `python/estrai_liquidati.py` - indipendente da `accoda_table1.py`
+- `vba/EstraiLiquidati.bas` - macro `EstraiLiquidati` (modulo `modEstraiLiquidati`)
+
+Strumento di controllo per la matrice di `AccodaTable1`. La macro chiede i
+file di origine (selezione multipla) e nome/posizione di un CSV, in cui
+riversa **tutti** i record dei fogli `table1_x` con `IMP_LIQUIDATO > 0`,
+**senza depurazione dai duplicati** e senza aggregare:
+
+`file_origine | foglio | riga | colonne di table1_x tranne IMP_IMPOSTA |
+IMP_LIQUIDATO (numero) | anno_cessz`
+
+- `riga` e' la riga Excel del record nel foglio di origine
+- i valori delle colonne sono come nel file; `IMP_LIQUIDATO` e' convertito
+  in numero (anche da testo `1.234,56`); `anno_cessz` = primi 4 caratteri di
+  `DT_CESSZ`
+- il messaggio finale riporta, in totale e per file, record letti, record
+  estratti e totale di IMP_LIQUIDATO, e i valori non numerici esclusi
+
+Confronto con la matrice: il numero di record estratti e il totale di
+IMP_LIQUIDATO coincidono con `beneficiari` e `imp_liquidato` della matrice
+solo se non ci sono duplicati; altrimenti la differenza e' data dai record
+scartati (vedi `<output>_duplicati.csv`).
