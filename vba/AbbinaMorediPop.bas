@@ -147,9 +147,6 @@ Sub AbbinaMorediPop()
         esitoFormule = esitoFormule & vbCrLf & CreaRiepilogoAnni(wbOut, wbOut.Worksheets("Abbinamento"))
     End If
     Application.StatusBar = False
-    Application.DisplayAlerts = False
-    wbOut.Save
-    Application.DisplayAlerts = True
 
     Dim msg As String
     msg = "MOREDI: " & N(Campo(p, 1)) & " righe, di cui " & N(Campo(p, 2)) & _
@@ -169,9 +166,44 @@ Sub AbbinaMorediPop()
     msg = msg & "   nel foglio ""Requisito prima del 2026"": " & N(Campo(p, 13)) & vbCrLf
     msg = msg & "   senza data requisito (nascita non determinabile): " & N(Campo(p, 14)) & vbCrLf & vbCrLf
     msg = msg & esitoFormule & vbCrLf & vbCrLf
-    ' MsgBox mostra al massimo ~1000 caratteri: il dettaglio dei fogli puo' essere lungo
-    msg = msg & "Dettaglio: " & Left(Campo(p, 12), 900 - Len(msg))
+    msg = msg & "Dettaglio: " & Campo(p, 12)
+
+    ' riepilogo completo nel foglio "Info elaborazione" del file di output
+    ScriviInfo wbOut, msg
+    Application.DisplayAlerts = False
+    wbOut.Save
+    Application.DisplayAlerts = True
+
+    ' MsgBox mostra al massimo ~1000 caratteri: se il testo e' piu' lungo si
+    ' tronca (il testo intero e' nel foglio "Info elaborazione")
+    Const MAX_MSG As Long = 950
+    If Len(msg) > MAX_MSG Then
+        msg = Left(msg, MAX_MSG) & " ..." & vbCrLf & vbCrLf & _
+              "(testo completo nel foglio ""Info elaborazione"")"
+    End If
     MsgBox msg, vbInformation, "Abbinamento moredi / pop"
+End Sub
+
+' Scrive il riepilogo, una riga per cella, nel foglio "Info elaborazione"
+' (ricreato a ogni esecuzione, in fondo al file).
+Private Sub ScriviInfo(wb As Workbook, testo As String)
+    Dim wi As Worksheet, righe() As String, i As Long, attivo As Worksheet
+    Set attivo = ActiveSheet
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    wb.Worksheets("Info elaborazione").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+    Set wi = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+    wi.Name = "Info elaborazione"
+    wi.Range("A1").Value = "Elaborazione del " & Format(Now, "dd/mm/yyyy hh:nn")
+    wi.Range("A1").Font.Bold = True
+    righe = Split(Replace(testo, " - ", vbCrLf & "   "), vbCrLf)
+    For i = 0 To UBound(righe)
+        wi.Cells(i + 3, 1).Value = "'" & righe(i)    ' apostrofo: sempre testo
+    Next i
+    wi.Columns("A").ColumnWidth = 120
+    attivo.Activate
 End Sub
 
 '------------------------------------------------------------------------------
