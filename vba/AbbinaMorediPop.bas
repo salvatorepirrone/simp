@@ -226,12 +226,8 @@ End Function
 '   BF:BL    onere 2026 ... 2032 = beneficio mensile (AX) x mesi dell'anno;
 '            per i soggetti solo su moredi (Presenza, col. B, che inizia con
 '            "Solo moredi") si riporta invece l'onere di moredi: BF=AF ... BL=AL
-'   BN       FINE BENEFICIO CORRETTA = la minore tra data requisito vecchiaia (C)
-'            e data di cessazione del file (G): se la persona raggiunge i
-'            requisiti di vecchiaia prima della cessazione indicata nel file,
-'            la fine viene anticipata alla data requisito
-'   BO       "Fine anticipata a requisito": SI se C < G
-' Fine fruizione = BN; se cade il giorno 1 di un mese, quel mese non
+' Fine fruizione = la minore tra data requisito vecchiaia (C) e data di
+' cessazione del beneficio (G); se cade il giorno 1 di un mese, quel mese non
 ' si conta. Mesi nell'anno A:
 '   MAX(0; MIN(12; (ANNO(fine)-A)*12 + MESE(fine) - SE(GIORNO(fine)=1;1;0)))
 ' (inizio sempre il 1/1 dell'anno: 1/1/2026 per il 2026).
@@ -244,10 +240,6 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
     Const N_ANNI As Integer = 8          ' mesi: 2026..2033 (AW, AY..BE)
     Const N_ONERI As Integer = 7         ' oneri: 2026..2032 (BF..BL)
     Const COL_ONERE_MOREDI As String = "AF"   ' moredi.Onere 2026 (AF..AL = 2026..2032)
-    ' BM e' l'anno di inizio (CreaRiepilogoAnni); BN e BO sono le colonne della
-    ' data di fine corretta
-    Const COL_FINE_CORR As String = "BN"     ' fine beneficio corretta = MIN(C;G)
-    Const COL_FLAG_CORR As String = "BO"     ' SI se anticipata alla data requisito
 
     Dim ultima As Long
     ultima = UltimaRiga(ws)
@@ -273,25 +265,10 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
     Next k
 
     Dim fine As String, anno As Integer, rng As Range
+    fine = "MIN($" & COL_REQ & "2,$" & COL_CESS & "2)"
 
     Application.ScreenUpdating = False
     Application.Calculation = xlCalculationManual
-
-    ' Data di fine del beneficio CORRETTA, visibile in BN: la minore tra data
-    ' requisito vecchiaia (C) e data di cessazione del file (G). BO = SI se la
-    ' fine e' stata anticipata alla data requisito (C < G). Le formule dei
-    ' mesi usano BN (N(): cella vuota = 0, cioe' nessun mese).
-    ws.Range(COL_FINE_CORR & "1").Value = "Fine beneficio corretta"
-    With ws.Range(COL_FINE_CORR & "2:" & COL_FINE_CORR & ultima)
-        .Formula = "=IF(COUNT($" & COL_REQ & "2,$" & COL_CESS & "2)=0,""""," & _
-                   "MIN($" & COL_REQ & "2,$" & COL_CESS & "2))"
-        .NumberFormat = "dd/mm/yyyy"
-    End With
-    ws.Range(COL_FLAG_CORR & "1").Value = "Fine anticipata a requisito"
-    ws.Range(COL_FLAG_CORR & "2:" & COL_FLAG_CORR & ultima).Formula = _
-        "=IF(AND(ISNUMBER($" & COL_REQ & "2),ISNUMBER($" & COL_CESS & "2),$" & COL_REQ & _
-        "2<$" & COL_CESS & "2),""SI"",""NO"")"
-    fine = "N($" & COL_FINE_CORR & "2)"
 
     For k = 1 To N_ANNI
         anno = ANNO_INIZIO + k - 1
@@ -323,13 +300,13 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
         End With
     Next k
 
-    ' intestazioni come le altre, filtro esteso alle nuove colonne (fino a BO)
+    ' intestazioni come le altre, filtro esteso alle nuove colonne
     ws.Range("A1").Copy
-    ws.Range(ws.Cells(1, colMesi(1)), ws.Range(COL_FLAG_CORR & "1")).PasteSpecial xlPasteFormats
+    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ONERI))).PasteSpecial xlPasteFormats
     Application.CutCopyMode = False
-    ws.Range(ws.Cells(1, colMesi(1)), ws.Range(COL_FLAG_CORR & "1")).ColumnWidth = 13
+    ws.Range(ws.Cells(1, colMesi(1)), ws.Cells(1, colOnere(N_ONERI))).ColumnWidth = 13
     If ws.AutoFilterMode Then ws.AutoFilterMode = False
-    ws.Range(ws.Cells(1, 1), ws.Range(COL_FLAG_CORR & ultima)).AutoFilter
+    ws.Range(ws.Cells(1, 1), ws.Cells(ultima, colOnere(N_ONERI))).AutoFilter
 
     Application.Calculation = xlCalculationAutomatic
     Application.ScreenUpdating = True
@@ -346,16 +323,8 @@ Private Function AggiungiFormuleBeneficio(ws As Worksheet) As String
                  (ANNO_INIZIO + N_ONERI - 1) & ": verificare."
     End If
 
-    ' quante righe hanno la fine del beneficio anticipata alla data requisito
-    Dim nAnticipate As Long
-    ws.Calculate
-    nAnticipate = Application.WorksheetFunction.CountIf( _
-        ws.Range(COL_FLAG_CORR & "2:" & COL_FLAG_CORR & ultima), "SI")
-
-    AggiungiFormuleBeneficio = "Fine beneficio anticipata alla data requisito vecchiaia (BN/BO): " & _
-        Format(nAnticipate, "#,##0") & " righe." & vbCrLf & _
-        "Formule beneficio inserite su " & Format(ultima - 1, "#,##0") & _
-        " righe (AW:BL, BN:BO). Colonne usate: C=""" & ws.Range(COL_REQ & "1").Value & _
+    AggiungiFormuleBeneficio = "Formule beneficio inserite su " & Format(ultima - 1, "#,##0") & _
+        " righe (AW:BL). Colonne usate: C=""" & ws.Range(COL_REQ & "1").Value & _
         """, G=""" & ws.Range(COL_CESS & "1").Value & """, H=""" & ws.Range(COL_ONERE & "1").Value & _
         """; solo moredi: BF:BL = AF:AL (""" & hIni & " ... " & hFin & ")" & avviso
 End Function
@@ -401,7 +370,7 @@ Private Function CreaRiepilogoAnni(wb As Workbook, ws As Worksheet) As String
     End With
     ws.Range(COL_ANNO & "1").ColumnWidth = 13
     If ws.AutoFilterMode Then ws.AutoFilterMode = False
-    ws.Range("A1:BO" & ultima).AutoFilter          ' fino a BO (fine beneficio corretta)
+    ws.Range("A1:" & COL_ANNO & ultima).AutoFilter
     ws.Calculate
 
     ' 2. anni distinti (ordinati), piu' eventuale riga "(n.d.)" per le date mancanti
