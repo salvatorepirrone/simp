@@ -224,6 +224,11 @@ Output, foglio `Abbinamento` (filtri attivi):
   viene salvato). Fine fruizione = la minore tra data requisito (col. C) e
   data di cessazione del beneficio (col. G); se cade il giorno 1 di un
   mese, quel mese non si conta; inizio sempre il 1/1 dell'anno.
+  - `BN` **Fine beneficio corretta** = la minore tra data requisito vecchiaia
+    (C) e data di cessazione del file (G): se i requisiti di vecchiaia sono
+    raggiunti prima della cessazione indicata nel file, la fine viene
+    anticipata alla data requisito; `BO` = SI per le righe anticipate (il
+    messaggio finale ne riporta il numero). Le formule dei mesi usano BN.
   - `AW` mesi di fruizione 2026:
     `=MAX(0,MIN(12,(YEAR(fine)-2026)*12+MONTH(fine)-IF(DAY(fine)=1,1,0)))`
   - `AX` beneficio mensile = onere (col. H) / mesi 2026 (0 se i mesi sono 0)

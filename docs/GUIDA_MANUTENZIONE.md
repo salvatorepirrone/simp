@@ -219,7 +219,9 @@ le righe "ID non decodificato" hanno A vuota):
 
 | Colonne | Contenuto |
 |---|---|
-| AW | mesi di fruizione 2026: `MAX(0,MIN(12,(ANNO(fine)-2026)*12+MESE(fine)-SE(GIORNO(fine)=1;1;0)))`, fine = `MIN(C;G)` |
+| BN | **fine beneficio corretta** = `MIN(C;G)`: la data di cessazione del file (G) viene anticipata alla data requisito vecchiaia (C) se questa e' precedente |
+| BO | "Fine anticipata a requisito": SI se C < G |
+| AW | mesi di fruizione 2026: `MAX(0,MIN(12,(ANNO(fine)-2026)*12+MESE(fine)-SE(GIORNO(fine)=1;1;0)))`, fine = `N(BN)` |
 | AX | beneficio mensile = H / AW |
 | AY:BE | mesi 2027 ... 2033 (stessa formula) |
 | BF:BL | onere 2026 ... 2032 = AX x mesi; **per i soli moredi** (B inizia con "Solo moredi") = AF:AL (onere di moredi) |
