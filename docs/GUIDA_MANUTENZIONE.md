@@ -219,7 +219,7 @@ le righe "ID non decodificato" hanno A vuota):
 
 | Colonne | Contenuto |
 |---|---|
-| AW | mesi di fruizione 2026: `MAX(0,MIN(12,(ANNO(fine)-2026)*12+MESE(fine)-SE(GIORNO(fine)=1;1;0)))`, fine = `MIN(C;G)` |
+| AW | mesi di fruizione 2026: `MAX(0,MIN(12,(ANNO(fine)-2026)*12+MESE(fine)-SE(GIORNO(fine)=1;1;0)))`, fine = `MIN(C;G)`: la cessazione (G) e' anticipata alla data requisito (C) se precedente (correzione solo nelle formule; **non** per i soli moredi, vedi 7.2) |
 | AX | beneficio mensile = H / AW |
 | AY:BE | mesi 2027 ... 2033 (stessa formula) |
 | BF:BL | onere 2026 ... 2032 = AX x mesi; **per i soli moredi** (B inizia con "Solo moredi") = AF:AL (onere di moredi) |
@@ -414,7 +414,30 @@ EstraiLiquidati). La modifica e' nella funzione di lettura di
 `accoda_table1.py` (blocco "duplicati": `cod.duplicated(...)` -> duplicare su
 `['codindivid', 'anno', 'mese']`).
 
-### 7.2 Altre scelte fatte, da confermare con chi usa i dati
+### 7.2 Fine del beneficio alla data requisito: NON applicata ai soli moredi (DA DECIDERE)
+
+In AbbinaMorediPop la fine del beneficio viene anticipata alla data di
+raggiungimento dei requisiti di vecchiaia quando questa e' precedente alla
+data di cessazione del file: le formule dei mesi (AW, AY:BE) usano come fine
+`MIN(C;G)` (C = data requisito, G = cessazione di pop). La colonna G resta
+quella originale: la correzione e' solo dentro le formule.
+
+**Per le righe "Solo moredi" (e "Solo moredi - ID non decodificato") questa
+correzione NON c'e'**: gli oneri BF:BL vengono presi cosi' come sono dalle
+colonne AF:AL (`moredi.Onere 2026 ... 2032`), che moredi calcola fino alla
+`Scadenza Onere`, senza tenere conto della data requisito in colonna C.
+Quindi per chi raggiunge i requisiti di vecchiaia prima della Scadenza Onere
+gli oneri dei soli moredi sono sovrastimati negli anni successivi alla data
+requisito.
+
+Correzione possibile (non applicata): per i soli moredi, onere dell'anno A
+= onere moredi dell'anno A x (mesi dell'anno A fino a `MIN(C; Scadenza
+Onere)`) / (mesi dell'anno A fino a `Scadenza Onere`), con la stessa formula
+dei mesi usata in AW:BE (`moredi.Scadenza Onere` e' una colonna del foglio
+Abbinamento: verificarne la lettera). In alternativa la correzione si puo'
+fare nello script Python prima di scrivere il foglio.
+
+### 7.3 Altre scelte fatte, da confermare con chi usa i dati
 
 - AbbinaMorediPop: in caso di duplicati si tiene la fine del beneficio
   maggiore; requisito contributivo di vecchiaia sempre considerato posseduto;
@@ -425,7 +448,7 @@ EstraiLiquidati). La modifica e' nella funzione di lettura di
 - AccodaRate: la correzione dell'anno > 2032 non si applica alla rata 1.
 - ConfrontaMoredi: domanda presente in un solo file = onere 0 nell'altro.
 
-### 7.3 Limiti tecnici
+### 7.4 Limiti tecnici
 
 - Un foglio Excel ha al massimo 1.048.576 righe (oltre: CSV, niente pivot).
 - Le formule di AbbinaMorediPop dipendono dalle **lettere** delle colonne

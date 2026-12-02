@@ -224,6 +224,11 @@ Output, foglio `Abbinamento` (filtri attivi):
   viene salvato). Fine fruizione = la minore tra data requisito (col. C) e
   data di cessazione del beneficio (col. G); se cade il giorno 1 di un
   mese, quel mese non si conta; inizio sempre il 1/1 dell'anno.
+  - fine del beneficio = la minore tra data requisito (C) e cessazione (G):
+    la cessazione viene anticipata alla data requisito se precedente (solo
+    nelle formule, G resta il dato originale). **Non** si applica alle righe
+    "Solo moredi", i cui oneri sono presi da moredi (AF:AL) fino alla
+    Scadenza Onere: vedi docs/GUIDA_MANUTENZIONE.md, sezione 7.2
   - `AW` mesi di fruizione 2026:
     `=MAX(0,MIN(12,(YEAR(fine)-2026)*12+MONTH(fine)-IF(DAY(fine)=1,1,0)))`
   - `AX` beneficio mensile = onere (col. H) / mesi 2026 (0 se i mesi sono 0)
