@@ -1,5 +1,9 @@
 # SIMP Pensioni - Macro ImportaMensile
 
+> Per chi deve gestire o sviluppare questi strumenti: vedi
+> [docs/GUIDA_MANUTENZIONE.md](docs/GUIDA_MANUTENZIONE.md) (architettura,
+> regole di calcolo, decisioni aperte, errori frequenti).
+
 ## Cosa e' cambiato (v13)
 
 1. **Aggregazione a livello di Provincia.** `ImportaDatiMensili` non scrive
