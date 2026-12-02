@@ -297,6 +297,15 @@ duplicati.
   con *Anno inizio beneficio* = anno della Data Presentazione (zeri compresi;
   colonne lette per nome).
 - `Medie onere` (la tabella usata), `Info`.
+- **Prestazioni**: il tempo di lettura e' quasi tutto nel parsing del foglio
+  Excel, che calamine fa per intero anche se serve una colonna. Per questo lo
+  script legge file domande e fogli dell'abbinamento **in processi paralleli**
+  (`leggi_tutto`), converte solo le colonne `CAMPI_DOMANDE` e salva ogni
+  lettura in una **cache** (`%TEMP%\analisi_domande_cache`, chiave =
+  percorso + dimensione + data di modifica + `SCHEMA_CACHE`). Se si cambia il
+  modo di leggere o convertire i dati, **incrementare `SCHEMA_CACHE`** per
+  invalidare le letture gia' salvate. Per svuotarla basta cancellare la
+  cartella.
 
 ---
 

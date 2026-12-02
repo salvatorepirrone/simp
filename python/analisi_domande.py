@@ -37,6 +37,12 @@ Fogli dell'output:
                           n. individui | media onere 2026 ... 2032
   Info                    conteggi e controlli
 
+Tempi: il file domande e i fogli dell'abbinamento vengono letti in parallelo
+(solo le colonne che servono) e il risultato di ogni lettura viene salvato in
+una cache nella cartella temporanea (%TEMP%\\analisi_domande_cache): se un file
+non e' cambiato non viene riletto. Il foglio Info indica cosa e' stato letto e
+cosa preso dalla cache.
+
 Output su stdout (letto dalla macro VBA):
   OK|domande|righe_matrice|domande_stati_scelti|agganciate|non_agganciate|
     non_agganciate_senza_media|tot_2026|...|tot_2032|secondi
@@ -44,10 +50,16 @@ Output su stdout (letto dalla macro VBA):
 """
 import os
 import re
+import csv
 import sys
 import time
+import pickle
+import hashlib
 import argparse
+import tempfile
 import traceback
+import datetime as dt
+from concurrent.futures import ProcessPoolExecutor
 
 import pandas as pd
 
@@ -136,169 +148,25 @@ def apri_xlsx_grezzo(path):
 
 
 
-def leggi_fogli(path):
-    """{nome foglio: righe} di un file Excel; calamine, con il lettore di
-    riserva se calamine rifiuta il file."""
-    try:
-        from python_calamine import CalamineWorkbook
-        wb = CalamineWorkbook.from_path(path)
-        return {n: wb.get_sheet_by_name(n).to_python(skip_empty_area=True)
-                for n in wb.sheet_names}
-    except ImportError:
-        x = pd.read_excel(path, header=None, sheet_name=None, dtype=object)
-        return {n: d.where(d.notna(), None).values.tolist() for n, d in x.items()}
-    except Exception:  # noqa: BLE001
-        if not path.lower().endswith(('.xlsx', '.xlsm')):
-            raise
-        nomi, leggi = apri_xlsx_grezzo(path)
-        return {n: leggi(n) for n in nomi}
-
-
 # ----------------------------------------------------------------------------
-# Lettura di un file moredi in qualunque formato (stesso blocco di
-# confronta_moredi.py e abbina_moredi_pop.py; qui con il lettore di riserva)
+# Lettura veloce: in parallelo, solo le colonne necessarie, con cache
 # ----------------------------------------------------------------------------
-COLONNE_MOREDI = [
-    'Num Domanda', 'Id Univoco', 'Sesso', 'Data Nascita', 'Data Presentazione',
-    'Bimestre', 'Trimestre', 'Stato', 'Data Ultima Var', 'Patronato', 'Ufficio',
-    'Regione', 'Provincia', 'Sede', 'Fonte', 'Settore', 'Gestione', 'Fondo',
-    'Decorrenza Finestra Presunta', 'Decorrenza Onere', 'Scadenza Onere',
-    'Importo Mensile Pensione (€)', 'Onere Complessivo (€)'] + \
-    ['Onere %d (€)' % a for a in range(2019, 2041)] + \
-    ['Pensione Eliminata', 'Descrizione Prodotto', 'File']
-DATE_MOREDI = ['Data Nascita', 'Data Presentazione', 'Data Ultima Var',
-               'Decorrenza Onere', 'Scadenza Onere']
+# Il tempo di lettura e' quasi tutto nel "parsing" del foglio Excel (fatto per
+# intero dalla libreria anche se serve una colonna sola). Per questo:
+#  - il file domande e ogni foglio dell'abbinamento vengono letti in processi
+#    paralleli (il tempo totale e' quello del foglio piu' lento, non la somma);
+#  - delle domande si convertono solo le colonne CAMPI_DOMANDE;
+#  - il risultato di ogni lettura viene salvato in una cache nella cartella
+#    temporanea dell'utente: se il file non e' cambiato (stesso percorso,
+#    dimensione e data di modifica) non viene riletto.
+SCHEMA_CACHE = 1
+FOGLI_DA_SALTARE = {'pivot', 'riepilogoanni', 'infoelaborazione', 'info'}
+CACHE_DIR = os.path.join(tempfile.gettempdir(), 'analisi_domande_cache')
 
 
 def _chiave(nome):
-    """'Onere 2026 (€)', 'onere_2026', 'ONERE 2026' -> 'onere2026'."""
-    return re.sub(r'[\s_().€\-]', '', str(nome).lower())
-
-
-def _leggi_csv_moredi(path):
-    """CSV con separatore e codifica qualsiasi (UTF-8 del consolidato, oppure
-    ANSI/Windows-1252 se salvato da Excel)."""
-    for enc in ('utf-8-sig', 'cp1252'):
-        try:
-            with open(path, encoding=enc) as fh:
-                prima = fh.readline()
-            break
-        except UnicodeDecodeError:
-            continue
-    sep = max([';', ',', '\t', '|'], key=prima.count)
-    return pd.read_csv(path, sep=sep, dtype=str, encoding=enc, keep_default_na=False)
-
-
-def _leggi_excel_moredi(path):
-    """.xlsx/.xls/.xlsm: legge i fogli che hanno l'intestazione 'Num Domanda'
-    (nelle prime 50 righe) e li mette insieme."""
-    fogli = list(leggi_fogli(path).values())
-    parti = []
-    for righe in fogli:
-        for i, r in enumerate(righe[:50]):
-            if any(_chiave(v) == 'numdomanda' for v in r):
-                header = [str(v).strip() if v is not None else '' for v in r]
-                n = len(header)
-                dati = [list(x[:n]) + [None] * (n - len(x)) for x in righe[i + 1:]]
-                df = pd.DataFrame(dati, columns=header)
-                parti.append(df.loc[:, [c for c in df.columns if c]])
-                break
-    if not parti:
-        raise ValueError("nessun foglio di %s ha la colonna 'Num Domanda'"
-                         % os.path.basename(path))
-    return pd.concat(parti, ignore_index=True)
-
-
-def _a_numero(v):
-    if v is None or v == '':
-        return 0.0
-    if isinstance(v, (int, float)):
-        return float(v)
-    s = str(v).strip().replace('€', '').replace(' ', '')
-    if ',' in s:                          # formato italiano 1.234,56
-        s = s.replace('.', '').replace(',', '.')
-    try:
-        return float(s)
-    except ValueError:
-        return 0.0
-
-
-def _a_data(v):
-    if v is None or v == '':
-        return pd.NaT
-    if isinstance(v, (int, float)):       # numero seriale di Excel
-        return pd.Timestamp('1899-12-30') + pd.Timedelta(days=float(v))
-    if hasattr(v, 'year'):
-        return pd.Timestamp(v)
-    s = str(v).strip()[:10]
-    for f in ('%d/%m/%Y', '%Y-%m-%d', '%d-%m-%Y'):
-        try:
-            return pd.to_datetime(s, format=f)
-        except ValueError:
-            pass
-    return pd.NaT
-
-
-def leggi_moredi(path):
-    """Legge un file moredi .parquet / .csv / .xlsx / .xls e lo restituisce con
-    i nomi di colonna standard del consolidato (riconosciuti anche se scritti
-    diversamente: maiuscole, spazi, senza '(€)'), importi come numeri e date
-    come date. Se si sceglie un .csv e accanto c'e' il .parquet omonimo, si
-    usa il .parquet (stesso contenuto, molto piu' veloce)."""
-    base, ext = os.path.splitext(path)
-    ext = ext.lower()
-    if ext == '.csv' and os.path.exists(base + '.parquet'):
-        path, ext = base + '.parquet', '.parquet'
-    if ext == '.parquet':
-        df = pd.read_parquet(path)
-    elif ext in ('.csv', '.txt'):
-        df = _leggi_csv_moredi(path)
-    else:
-        df = _leggi_excel_moredi(path)
-
-    std = {_chiave(c): c for c in COLONNE_MOREDI}
-    df = df.rename(columns={c: std.get(_chiave(c), c) for c in df.columns})
-    df = df.loc[:, ~df.columns.duplicated()]
-    for c in df.columns:
-        s = df[c]
-        if isinstance(s.dtype, pd.CategoricalDtype):
-            s = df[c] = s.astype(str)
-        solo_testo = (pd.api.types.is_string_dtype(s) or pd.api.types.is_object_dtype(s)) \
-            and s.map(lambda v: v is None or isinstance(v, str)).all()
-        if c in DATE_MOREDI:
-            if pd.api.types.is_datetime64_any_dtype(s):
-                continue
-            if solo_testo:                # veloce: conversione dell'intera colonna
-                t = s.fillna('').astype(str).str.strip().str[:10]
-                d = pd.to_datetime(t, format='%d/%m/%Y', errors='coerce')
-                d = d.fillna(pd.to_datetime(t, format='%Y-%m-%d', errors='coerce'))
-                df[c] = d
-            else:                         # misto (date Excel, numeri seriali, testo)
-                df[c] = pd.to_datetime(s.map(_a_data), errors='coerce')
-        elif '(€)' in c or c in ('Bimestre', 'Trimestre'):
-            if pd.api.types.is_numeric_dtype(s):
-                continue
-            if solo_testo:
-                t = s.fillna('').astype(str).str.strip().str.replace('€', '', regex=False) \
-                    .str.replace(' ', '', regex=False)
-                ita = t.str.contains(',', regex=False)
-                t = t.where(~ita, t.str.replace('.', '', regex=False)
-                            .str.replace(',', '.', regex=False))
-                df[c] = pd.to_numeric(t, errors='coerce').fillna(0.0)
-            else:
-                df[c] = s.map(_a_numero).astype(float)
-    return df
-
-
-
-# ----------------------------------------------------------------------------
-def norm_domanda(v):
-    """Num Domanda come testo, senza '.0' finale."""
-    if v is None or (isinstance(v, float) and v != v):
-        return ''
-    if isinstance(v, float) and v.is_integer():
-        v = int(v)
-    return re.sub(r'\.0$', '', str(v).strip())
+    """'moredi.Num Domanda' -> 'moredinumdomanda'."""
+    return re.sub(r'[^a-z0-9]', '', str(nome).lower())
 
 
 def a_num(v):
@@ -306,7 +174,7 @@ def a_num(v):
         return None
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return float(v)
-    t = str(v).strip().replace('\u20ac', '').replace(' ', '')
+    t = str(v).strip().replace('€', '').replace(' ', '')
     if ',' in t:
         t = t.replace('.', '').replace(',', '.')
     try:
@@ -315,52 +183,225 @@ def a_num(v):
         return None
 
 
-def leggi_abbinamento(path):
-    """(insieme dei Num Domanda presenti in tutti i fogli, DataFrame
-    anno_inizio + onere AAAA del foglio Abbinamento, nomi delle colonne usate)."""
-    fogli = leggi_fogli(path)
-    domande = set()
-    abb = None
-    for nome, righe in fogli.items():
-        if not righe:
-            continue
-        intest = [str(c).strip() if c is not None else '' for c in righe[0]]
-        chiavi = [_chiave(c) for c in intest]
-        k_dom = next((i for i, k in enumerate(chiavi) if k in ('moredinumdomanda', 'numdomanda')), None)
-        if k_dom is not None:
-            for r in righe[1:]:
-                if k_dom < len(r):
-                    d = norm_domanda(r[k_dom])
-                    if d:
-                        domande.add(d)
-        if nome.strip().lower() == 'abbinamento':
-            abb = (intest, chiavi, righe[1:])
-    if abb is None:
-        raise ValueError('nel file di abbinamento manca il foglio "Abbinamento"')
-    intest, chiavi, dati = abb
+def nomi_fogli(path):
     try:
+        from python_calamine import CalamineWorkbook
+        return CalamineWorkbook.from_path(path).sheet_names
+    except ImportError:
+        return list(pd.ExcelFile(path).sheet_names)
+    except Exception:  # noqa: BLE001
+        return apri_xlsx_grezzo(path)[0]
+
+
+def righe_foglio(path, nome):
+    """(righe del foglio, lettore usato). calamine, con il lettore di riserva
+    se calamine rifiuta il file."""
+    if path.lower().endswith(('.csv', '.txt')):
+        grezzo = open(path, 'rb').read()
+        try:
+            t = grezzo.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            t = grezzo.decode('cp1252')
+        righe = t.splitlines()
+        sep = max([';', ',', '\t', '|'], key=righe[0].count) if righe else ';'
+        return [[c if c != '' else None for c in r] for r in csv.reader(righe, delimiter=sep)], 'csv'
+    try:
+        from python_calamine import CalamineWorkbook
+        return (CalamineWorkbook.from_path(path).get_sheet_by_name(nome)
+                .to_python(skip_empty_area=True), 'calamine')
+    except ImportError:
+        d = pd.read_excel(path, sheet_name=nome, header=None, dtype=object)
+        return d.where(d.notna(), None).values.tolist(), 'pandas'
+    except Exception as e:  # noqa: BLE001
+        if not path.lower().endswith(('.xlsx', '.xlsm')):
+            raise
+        return apri_xlsx_grezzo(path)[1](nome), 'riserva (calamine: %s)' % str(e)[:50]
+
+
+def _cache(tipo, path, foglio, funzione):
+    """Risultato di funzione() dalla cache, o calcolato e salvato in cache."""
+    st = os.stat(path)
+    firma = '%s|%s|%s|%d|%d|%d' % (tipo, os.path.abspath(path).lower(), foglio,
+                                   st.st_size, int(st.st_mtime), SCHEMA_CACHE)
+    nome = os.path.join(CACHE_DIR, hashlib.md5(firma.encode('utf-8')).hexdigest() + '.pkl')
+    try:
+        with open(nome, 'rb') as fh:
+            ris = pickle.load(fh)
+        ris['da_cache'] = True
+        return ris
+    except Exception:  # noqa: BLE001
+        pass
+    ris = funzione()
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        tmp = nome + '.%d.tmp' % os.getpid()
+        with open(tmp, 'wb') as fh:
+            pickle.dump(ris, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, nome)
+    except OSError:
+        pass                                     # la cache e' solo un'ottimizzazione
+    ris['da_cache'] = False
+    return ris
+
+
+def pulisci_cache(giorni=30):
+    """Toglie dalla cache le letture piu' vecchie di 'giorni' giorni."""
+    try:
+        limite = time.time() - giorni * 86400
+        for n in os.listdir(CACHE_DIR):
+            f = os.path.join(CACHE_DIR, n)
+            if os.path.getmtime(f) < limite:
+                os.remove(f)
+    except OSError:
+        pass
+
+
+def _codici(valori):
+    """Num Domanda / Id Univoco come testo, senza '.0' finale."""
+    out = []
+    for v in valori:
+        if v is None:
+            out.append('')
+        elif isinstance(v, float):
+            out.append(str(int(v)) if v.is_integer() else repr(v))
+        else:
+            t = str(v).strip()
+            out.append(t[:-2] if t.endswith('.0') else t)
+    return out
+
+
+def _date(valori):
+    """Valori di cella -> date (data Excel, numero seriale, gg/mm/aaaa, aaaa-mm-gg)."""
+    s = pd.Series(valori, dtype=object)
+    ris = pd.Series(pd.NaT, index=s.index, dtype='datetime64[ns]')
+    e_data = s.map(lambda v: isinstance(v, (dt.date, pd.Timestamp)))
+    if e_data.any():
+        ris[e_data] = pd.to_datetime(s[e_data], errors='coerce')
+    e_num = s.map(lambda v: isinstance(v, (int, float)) and not isinstance(v, bool))
+    if e_num.any():
+        ris[e_num] = pd.Timestamp('1899-12-30') + pd.to_timedelta(
+            s[e_num].astype(float), unit='D')
+    e_testo = s.map(lambda v: isinstance(v, str) and v.strip() != '')
+    if e_testo.any():
+        t = s[e_testo].astype(str).str.strip().str[:10]
+        d = pd.to_datetime(t, format='%d/%m/%Y', errors='coerce')
+        d = d.fillna(pd.to_datetime(t, format='%Y-%m-%d', errors='coerce'))
+        ris[e_testo] = d
+    return ris
+
+
+def _testi(valori):
+    return ['' if v is None else str(v).strip() for v in valori]
+
+
+def _leggi_domande(path):
+    csv_ = path.lower().endswith(('.csv', '.txt'))
+    nomi = ['csv'] if csv_ else nomi_fogli(path)
+    parti, lettori = [], set()
+    richieste = {_chiave(c): c for c in CAMPI_DOMANDE}
+    for nome in nomi:
+        if _chiave(nome) in FOGLI_DA_SALTARE:
+            continue
+        righe, lettore = righe_foglio(path, nome)
+        h = next((i for i, r in enumerate(righe[:50])
+                  if any(_chiave(v) == 'numdomanda' for v in r if v is not None)), None)
+        if h is None:
+            continue
+        lettori.add(lettore)
+        chiavi = [_chiave(v) if v is not None else '' for v in righe[h]]
+        mancano = [c for k, c in richieste.items() if k not in chiavi]
+        if mancano:
+            raise ValueError('nel file delle domande (foglio %s) mancano le colonne: %s'
+                             % (nome, ', '.join(mancano)))
+        dati = righe[h + 1:]
+        col = {}
+        for k, c in richieste.items():
+            j = chiavi.index(k)
+            col[c] = [r[j] if j < len(r) else None for r in dati]
+        parti.append(pd.DataFrame({
+            'Num Domanda': _codici(col['Num Domanda']),
+            'Id Univoco': _codici(col['Id Univoco']),
+            'Sesso': _testi(col['Sesso']),
+            'Data Nascita': _date(col['Data Nascita']).values,
+            'Data Presentazione': _date(col['Data Presentazione']).values,
+            'Stato': _testi(col['Stato']),
+            'Settore': _testi(col['Settore']),
+            'Gestione': _testi(col['Gestione']),
+            'Fondo': _testi(col['Fondo']),
+        }))
+    if not parti:
+        raise ValueError("nessun foglio del file delle domande ha la colonna 'Num Domanda'")
+    return {'df': pd.concat(parti, ignore_index=True), 'lettore': ', '.join(sorted(lettori))}
+
+
+def _leggi_foglio_abb(path, nome):
+    """Num Domanda presenti nel foglio e, per il foglio Abbinamento, anno di
+    inizio e oneri calcolati."""
+    righe, lettore = righe_foglio(path, nome)
+    ris = {'foglio': nome, 'domande': [], 'abb': None, 'lettore': lettore}
+    if not righe:
+        return ris
+    chiavi = [_chiave(c) if c is not None else '' for c in righe[0]]
+    dati = righe[1:]
+    k_dom = next((i for i, k in enumerate(chiavi) if k in ('moredinumdomanda', 'numdomanda')), None)
+    if k_dom is not None:
+        ris['domande'] = [d for d in _codici([r[k_dom] if k_dom < len(r) else None for r in dati])
+                          if d]
+    if _chiave(nome) == 'abbinamento':
+        if 'annoiniziobeneficio' not in chiavi:
+            raise ValueError('nel foglio Abbinamento manca la colonna "Anno inizio beneficio" '
+                             '(colonna BM, la crea la macro AbbinaMorediPop): rilanciare quella '
+                             'macro o aprire e salvare il file con Excel')
         i_anno = chiavi.index('annoiniziobeneficio')
-    except ValueError:
-        raise ValueError('nel foglio Abbinamento manca la colonna "Anno inizio beneficio" '
-                         '(colonna BM, la crea la macro AbbinaMorediPop): rilanciare quella '
-                         'macro o aprire e salvare il file con Excel')
-    i_oneri = {}
-    for a in ANNI:
-        k = 'onere%dcalcolato' % a
-        if k not in chiavi:
-            raise ValueError('nel foglio Abbinamento manca la colonna "Onere %d calcolato"' % a)
-        i_oneri[a] = chiavi.index(k)
-    righe = []
-    for r in dati:
-        anno = a_num(r[i_anno]) if i_anno < len(r) else None
-        valori = [a_num(r[i_oneri[a]]) if i_oneri[a] < len(r) else None for a in ANNI]
-        righe.append([anno] + valori)
-    df = pd.DataFrame(righe, columns=['anno_inizio'] + ANNI)
-    if len(df) and df[ANNI].isna().all().all():
-        raise ValueError('le colonne "Onere ... calcolato" del foglio Abbinamento sono vuote: '
-                         'sono formule, il file va aperto e salvato con Excel (la macro '
-                         'AbbinaMorediPop lo fa da sola)')
-    return domande, df
+        colonne = {'anno_inizio': [a_num(r[i_anno]) if i_anno < len(r) else None for r in dati]}
+        for a in ANNI:
+            k = 'onere%dcalcolato' % a
+            if k not in chiavi:
+                raise ValueError('nel foglio Abbinamento manca la colonna "Onere %d calcolato"' % a)
+            i = chiavi.index(k)
+            colonne[a] = [a_num(r[i]) if i < len(r) else None for r in dati]
+        df = pd.DataFrame(colonne)
+        if len(df) and df[ANNI].isna().all().all():
+            raise ValueError('le colonne "Onere ... calcolato" del foglio Abbinamento sono vuote: '
+                             'sono formule, il file va aperto e salvato con Excel (la macro '
+                             'AbbinaMorediPop lo fa da sola)')
+        ris['abb'] = df
+    return ris
+
+
+def _esegui(compito):
+    """Un compito di lettura (in un processo separato), passando dalla cache."""
+    tipo, path, foglio = compito
+    if tipo == 'domande':
+        return _cache(tipo, path, '', lambda: _leggi_domande(path))
+    return _cache(tipo, path, foglio, lambda: _leggi_foglio_abb(path, foglio))
+
+
+def leggi_tutto(path_domande, path_abb):
+    """Legge in parallelo il file domande e i fogli utili dell'abbinamento.
+    Restituisce (domande, insieme dei Num Domanda agganciati, DataFrame del
+    foglio Abbinamento, righe di dettaglio per il foglio Info)."""
+    fogli = [f for f in nomi_fogli(path_abb) if _chiave(f) not in FOGLI_DA_SALTARE]
+    if not any(_chiave(f) == 'abbinamento' for f in fogli):
+        raise ValueError('nel file di abbinamento manca il foglio "Abbinamento"')
+    compiti = [('domande', path_domande, '')] + [('abb', path_abb, f) for f in fogli]
+    n = min(len(compiti), max(1, os.cpu_count() or 1))
+    if n > 1:
+        with ProcessPoolExecutor(max_workers=n) as ex:
+            risultati = list(ex.map(_esegui, compiti))
+    else:
+        risultati = [_esegui(c) for c in compiti]
+    dom = risultati[0]['df']
+    agganciate, abb, dettaglio = set(), None, []
+    dettaglio.append(['File domande', '%d righe' % len(dom), risultati[0]['lettore'],
+                      'cache' if risultati[0]['da_cache'] else 'letto'])
+    for r in risultati[1:]:
+        agganciate.update(r['domande'])
+        if r['abb'] is not None:
+            abb = r['abb']
+        dettaglio.append(['Abbinamento / ' + r['foglio'], '%d Num Domanda' % len(r['domande']),
+                          r['lettore'], 'cache' if r['da_cache'] else 'letto'])
+    return dom, agganciate, abb, dettaglio
 
 
 def medie_onere(abb):
@@ -434,27 +475,22 @@ def main():
     ap.add_argument('output')
     a = ap.parse_args()
 
-    # --- domande
-    dom = leggi_moredi(a.domande)
-    mancano = [c for c in CAMPI_DOMANDE if c not in dom.columns]
-    if mancano:
-        raise ValueError('nel file delle domande mancano le colonne: ' + ', '.join(mancano))
-    dom = dom[dom['Num Domanda'].map(norm_domanda) != ''].copy()
-    dom['Num Domanda'] = dom['Num Domanda'].map(norm_domanda)
-    for c in ['Id Univoco']:
-        dom[c] = dom[c].map(norm_domanda)
-    for c in ['Sesso', 'Stato', 'Settore', 'Gestione', 'Fondo']:
-        dom[c] = dom[c].fillna('').astype(str).str.strip()
+    # --- lettura (in parallelo, con cache)
+    pulisci_cache()
+    dom, domande_abb, abb, dettaglio_lettura = leggi_tutto(a.domande, a.abbinamento)
+    dom = dom[dom['Num Domanda'] != ''].copy()
     # stato nella grafia standard (maiuscole/spazi diversi -> stessa riga della matrice)
     standard = {re.sub(r'\s+', ' ', x.lower()): x for x in STATI}
-    dom['Stato'] = dom['Stato'].map(lambda x: standard.get(re.sub(r'\s+', ' ', x.lower()), x))
+    # (una normalizzazione per valore distinto, non per riga)
+    distinti = {x: standard.get(re.sub(r'\s+', ' ', x.lower()), x) for x in dom['Stato'].unique()}
+    dom['Stato'] = dom['Stato'].map(distinti)
     dom['Anno'] = dom['Data Presentazione'].dt.year.astype('Int64')
     dom['Mese'] = dom['Data Presentazione'].dt.month.astype('Int64')
 
     # --- aggancio al file pop/moredi (per Num Domanda, tutti i fogli)
-    domande_abb, abb = leggi_abbinamento(a.abbinamento)
     medie = medie_onere(abb)
-    dom['Agganciata'] = dom['Num Domanda'].isin(domande_abb).map({True: 'SI', False: 'NO'})
+    # confronto diretto con l'insieme (molto piu' veloce di Series.isin su un set grande)
+    dom['Agganciata'] = ['SI' if d in domande_abb else 'NO' for d in dom['Num Domanda']]
     da_stimare = dom['Stato'].isin(STATI_SCELTI) & (dom['Agganciata'] == 'NO')
     sel = dom[dom['Stato'].isin(STATI_SCELTI)]
     n_agg = int((sel['Agganciata'] == 'SI').sum())
@@ -512,8 +548,10 @@ def main():
     for anno in ANNI:
         info.append(['Totale onere %d delle domande non agganciate' % anno, tot[anno]])
     info += [[], ['Stato', 'N. domande']] + [[s, int(n)] for s, n in stati_trovati.items()]
+    info += [[], ['Lettura', 'Contenuto', 'Lettore', 'Origine']] + dettaglio_lettura
     info_df = pd.DataFrame(info).fillna('')
-    info_df.columns = ['Voce', 'Valore'] + [''] * (info_df.shape[1] - 2)
+    nomi = ['Voce', 'Valore', 'Lettore', 'Origine']
+    info_df.columns = (nomi + ['Colonna %d' % i for i in range(5, info_df.shape[1] + 1)])[:info_df.shape[1]]
 
     # controllo: i totali della matrice e del dettaglio devono coincidere
     for anno in ANNI:

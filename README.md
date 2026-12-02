@@ -459,3 +459,12 @@ Fogli dell'output:
 
 Il file di abbinamento deve contenere i valori delle formule (lo salva la
 macro AbbinaMorediPop); altrimenti lo script si ferma con un messaggio.
+
+Tempi: il file domande e i fogli dell'abbinamento vengono letti **in
+parallelo** (solo le colonne che servono) e ogni lettura viene salvata in una
+**cache** (`%TEMP%\analisi_domande_cache`, file piu' vecchi di 30 giorni
+cancellati da soli): se un file non e' cambiato (percorso, dimensione, data di
+modifica) non viene riletto. Test con 500.000 domande e un abbinamento di
+450.000 righe: ~29 s la prima volta, ~8 s le volte successive (prima di questa
+ottimizzazione: 103 s). Il foglio `Info` dice cosa e' stato letto e cosa preso
+dalla cache.
