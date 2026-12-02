@@ -414,3 +414,38 @@ Output:
   numerici e date non interpretabili (lasciati vuoti e contati).
 
 Test: 250.000 righe (500.000 record) in ~20 s.
+
+---
+
+# Analisi delle domande di pensione moredi
+
+- `python/analisi_domande.py` - matrice, selezione, aggancio, onere medio
+- `vba/AnalisiDomande.bas` - macro `AnalisiDomande` (modulo `modAnalisiDomande`)
+
+La macro chiede il **file delle domande** moredi (`.xlsx`/`.xls`/`.csv`, colonne
+Num Domanda, Id Univoco, Sesso, Data Nascita, Data Presentazione, ..., Stato,
+..., Settore, Gestione, Fondo, ...), il **file di abbinamento** pop/moredi
+prodotto e salvato dalla macro `AbbinaMorediPop` e nome/posizione
+dell'output.
+
+Fogli dell'output:
+
+- `Matrice`: `Sesso | Anno | Mese | Stato | Settore | Gestione | Fondo |
+  N. domande`; Anno e Mese della Data Presentazione; stati riportati alla
+  grafia standard (maiuscole/spazi diversi finiscono nella stessa riga).
+- `Domande non agganciate`: domande con Stato `Accolta`, `Accolta senza
+  emissione elaborati`, `Giacente`, `Richiesta evasa` il cui **Num Domanda non
+  compare** nel file di abbinamento (in nessun foglio: Abbinamento, Requisito
+  prima del 2026, Duplicati moredi); colonne `Num Domanda | Id Univoco | Sesso |
+  Data Nascita | Data Presentazione | Stato | Settore | Gestione | Fondo |
+  Onere 2026 ... Onere 2032`.
+  `Onere AAAA` = media di `Onere AAAA calcolato` (colonne BF:BL) degli
+  individui del foglio Abbinamento con `Anno inizio beneficio` (BM) uguale
+  all'anno della Data Presentazione (zeri compresi; colonne lette per nome).
+  Vuoto, e segnalato, se nessun individuo ha quell'anno di inizio.
+- `Medie onere`: la tabella delle medie usate (anno di inizio, n. individui,
+  media per anno).
+- `Info`: conteggi, totali dell'onere stimato, numero di domande per stato.
+
+Il file di abbinamento deve contenere i valori delle formule (lo salva la
+macro AbbinaMorediPop); altrimenti lo script si ferma con un messaggio.
