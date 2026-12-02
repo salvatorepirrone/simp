@@ -285,9 +285,11 @@ duplicati.
 - **Input**: file delle domande moredi (tracciato completo, con `Stato`) e il
   file di **abbinamento salvato** da AbbinaMorediPop (servono i *valori* delle
   formule BF:BL e BM).
-- `Matrice`: Sesso x Anno x Mese (della Data Presentazione) x Stato x Settore
-  x Gestione x Fondo -> N. domande. Stati riportati alla grafia standard
-  (lista `STATI`).
+- `Matrice`: Sesso x Anno x Mese (della Data Presentazione) x Stato x
+  Agganciata x Settore x Gestione x Fondo -> N. domande e Onere 2026-2032.
+  Stati riportati alla grafia standard (lista `STATI`). Gli oneri (media x
+  N. domande) solo per stati `STATI_SCELTI` e Agganciata = NO; lo script
+  verifica che i totali coincidano con quelli del foglio di dettaglio.
 - `Domande non agganciate`: stati `STATI_SCELTI` (Accolta, Accolta senza
   emissione elaborati, Giacente, Richiesta evasa) il cui Num Domanda non
   compare in **nessun foglio** del file di abbinamento. Onere 2026-2032 =

@@ -434,9 +434,15 @@ dell'output.
 
 Fogli dell'output:
 
-- `Matrice`: `Sesso | Anno | Mese | Stato | Settore | Gestione | Fondo |
-  N. domande`; Anno e Mese della Data Presentazione; stati riportati alla
-  grafia standard (maiuscole/spazi diversi finiscono nella stessa riga).
+- `Matrice`: `Sesso | Anno | Mese | Stato | Agganciata | Settore | Gestione |
+  Fondo | N. domande | Onere 2026 ... Onere 2032`; Anno e Mese della Data
+  Presentazione; stati riportati alla grafia standard (maiuscole/spazi diversi
+  finiscono nella stessa riga). `Agganciata` = SI se il Num Domanda compare
+  nel file di abbinamento. Gli oneri (= media dell'anno di presentazione x
+  N. domande) sono calcolati **solo** nelle righe con gli stati sotto e
+  Agganciata = NO (le agganciate hanno gia' il loro onere nell'abbinamento);
+  i loro totali coincidono con quelli del foglio di dettaglio (lo script lo
+  controlla).
 - `Domande non agganciate`: domande con Stato `Accolta`, `Accolta senza
   emissione elaborati`, `Giacente`, `Richiesta evasa` il cui **Num Domanda non
   compare** nel file di abbinamento (in nessun foglio: Abbinamento, Requisito

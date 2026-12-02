@@ -12,9 +12,11 @@ Attribute VB_Name = "modAnalisiDomande"
 '   ReimpostaPercorsoScriptDomande  dimentica il percorso dello script
 '
 ' Output:
-'   Matrice                 Sesso | Anno | Mese | Stato | Settore | Gestione |
-'                           Fondo | N. domande (Anno/Mese della Data
-'                           Presentazione)
+'   Matrice                 Sesso | Anno | Mese | Stato | Agganciata | Settore |
+'                           Gestione | Fondo | N. domande | Onere 2026 ... 2032
+'                           (Anno/Mese della Data Presentazione; Agganciata =
+'                           SI/NO; oneri = media x N. domande, solo per le righe
+'                           con gli stati sotto e Agganciata = NO)
 '   Domande non agganciate  domande con Stato Accolta, Accolta senza emissione
 '                           elaborati, Giacente, Richiesta evasa il cui Num
 '                           Domanda non compare nel file di abbinamento, con

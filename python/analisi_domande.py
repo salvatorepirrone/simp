@@ -14,27 +14,32 @@ Uso: python analisi_domande.py <domande> <abbinamento_xlsx> <output_xlsx>
   <output_xlsx>       file Excel prodotto
 
 Fogli dell'output:
-  Matrice                 Sesso | Anno | Mese | Stato | Settore | Gestione |
-                          Fondo | N. domande  (Anno e Mese della Data
-                          Presentazione; conteggio delle righe del file)
-  Domande non agganciate  domande con Stato = Accolta, Accolta senza
-                          emissione elaborati, Giacente, Richiesta evasa il
-                          cui Num Domanda NON compare nel file di abbinamento
-                          (in nessun foglio); colonne:
-                          Num Domanda | Id Univoco | Sesso | Data Nascita |
-                          Data Presentazione | Stato | Settore | Gestione |
-                          Fondo | Onere 2026 ... Onere 2032
+  Matrice                 Sesso | Anno | Mese | Stato | Agganciata | Settore |
+                          Gestione | Fondo | N. domande | Onere 2026 ... Onere 2032
+                          (Anno e Mese della Data Presentazione; N. domande =
+                          conteggio delle righe del file)
+                          Agganciata = SI se il Num Domanda compare nel file di
+                          abbinamento (in un foglio qualsiasi), altrimenti NO.
                           Onere AAAA = media dell'"Onere AAAA calcolato" degli
                           individui del foglio Abbinamento con Anno inizio
-                          beneficio = anno della Data Presentazione (vuoto se
-                          nell'abbinamento non c'e' nessuno con quell'anno)
+                          beneficio = Anno della riga, moltiplicata per
+                          N. domande; calcolato SOLO per le righe con Stato =
+                          Accolta, Accolta senza emissione elaborati, Giacente,
+                          Richiesta evasa e Agganciata = NO (vuoto nelle altre
+                          e se nessun individuo ha quell'anno di inizio)
+  Domande non agganciate  dettaglio delle domande con onere stimato (stessi
+                          criteri): Num Domanda | Id Univoco | Sesso | Data
+                          Nascita | Data Presentazione | Stato | Settore |
+                          Gestione | Fondo | Onere 2026 ... Onere 2032 (media
+                          dell'anno di presentazione, per singola domanda).
+                          I totali coincidono con quelli della matrice.
   Medie onere             la tabella delle medie usate: anno inizio beneficio |
                           n. individui | media onere 2026 ... 2032
   Info                    conteggi e controlli
 
 Output su stdout (letto dalla macro VBA):
   OK|domande|righe_matrice|domande_stati_scelti|agganciate|non_agganciate|
-    senza_media|tot_2026|...|tot_2032|secondi
+    non_agganciate_senza_media|tot_2026|...|tot_2032|secondi
   oppure  ERRORE|messaggio
 """
 import os
@@ -53,7 +58,7 @@ STATI_SCELTI = ['Accolta', 'Accolta senza emissione elaborati', 'Giacente', 'Ric
 ANNI = list(range(2026, 2033))
 CAMPI_DOMANDE = ['Num Domanda', 'Id Univoco', 'Sesso', 'Data Nascita', 'Data Presentazione',
                  'Stato', 'Settore', 'Gestione', 'Fondo']
-DIM_MATRICE = ['Sesso', 'Anno', 'Mese', 'Stato', 'Settore', 'Gestione', 'Fondo']
+DIM_MATRICE = ['Sesso', 'Anno', 'Mese', 'Stato', 'Agganciata', 'Settore', 'Gestione', 'Fondo']
 MAX_RIGHE_XLSX = 1_048_575
 
 
@@ -446,31 +451,49 @@ def main():
     dom['Anno'] = dom['Data Presentazione'].dt.year.astype('Int64')
     dom['Mese'] = dom['Data Presentazione'].dt.month.astype('Int64')
 
-    # --- foglio 1: matrice
+    # --- aggancio al file pop/moredi (per Num Domanda, tutti i fogli)
+    domande_abb, abb = leggi_abbinamento(a.abbinamento)
+    medie = medie_onere(abb)
+    dom['Agganciata'] = dom['Num Domanda'].isin(domande_abb).map({True: 'SI', False: 'NO'})
+    da_stimare = dom['Stato'].isin(STATI_SCELTI) & (dom['Agganciata'] == 'NO')
+    sel = dom[dom['Stato'].isin(STATI_SCELTI)]
+    n_agg = int((sel['Agganciata'] == 'SI').sum())
+    n_non_agg = int(da_stimare.sum())
+
+    # --- matrice con gli oneri stimati
+    # onere AAAA = media dell'onere AAAA per anno di inizio (= anno della Data
+    # Presentazione) x N. domande, SOLO per le righe con uno degli STATI_SCELTI
+    # e Agganciata = NO (le domande agganciate hanno gia' il loro onere nel file
+    # di abbinamento); nelle altre righe gli oneri restano vuoti
     matrice = (dom.groupby(DIM_MATRICE, dropna=False, sort=True)
                .size().rename('N. domande').reset_index())
-
-    # --- foglio 2: domande negli stati scelti non agganciate
-    sel = dom[dom['Stato'].isin(STATI_SCELTI)].copy()
-    domande_abb, abb = leggi_abbinamento(a.abbinamento)
-    agganciata = sel['Num Domanda'].isin(domande_abb)
-    non_agg = sel[~agganciata][CAMPI_DOMANDE + ['Anno']].copy()
-    medie = medie_onere(abb)
+    stima = matrice['Stato'].isin(STATI_SCELTI) & (matrice['Agganciata'] == 'NO')
+    con_media = stima & matrice['Anno'].map(lambda x: pd.notna(x) and int(x) in medie.index)
     for anno in ANNI:
-        non_agg['Onere %d' % anno] = non_agg['Anno'].map(
+        col = 'Onere %d' % anno
+        matrice[col] = None
+        matrice.loc[con_media, col] = [
+            medie.at[int(y), anno] * n
+            for y, n in zip(matrice.loc[con_media, 'Anno'], matrice.loc[con_media, 'N. domande'])]
+        matrice[col] = pd.to_numeric(matrice[col])
+    senza_media = int(matrice.loc[stima & ~con_media, 'N. domande'].sum())
+
+    # --- dettaglio: una riga per domanda non agganciata, con l'onere medio
+    # dell'anno di presentazione (la matrice ne e' la somma per riga)
+    non_agg = dom[da_stimare][CAMPI_DOMANDE + ['Anno']].copy()
+    for anno in ANNI:
+        non_agg['Onere %d' % anno] = pd.to_numeric(non_agg['Anno'].map(
             lambda x, anno=anno: medie.at[int(x), anno] if pd.notna(x) and int(x) in medie.index
-            else None)
-    senza_media = int(non_agg['Onere %d' % ANNI[0]].isna().sum())
-    anni_senza = sorted({int(x) for x in non_agg.loc[non_agg['Onere %d' % ANNI[0]].isna(), 'Anno']
-                         if pd.notna(x)})
+            else None))
     non_agg = non_agg.drop(columns='Anno').sort_values(['Data Presentazione', 'Num Domanda'])
+    anni_senza = sorted({int(x) for x in matrice.loc[stima & ~con_media, 'Anno'] if pd.notna(x)})
 
     tab_medie = medie.reset_index().rename(columns={'anno_inizio': 'Anno inizio beneficio',
                                                     'n_individui': 'N. individui'})
     tab_medie.columns = [('Media onere %d' % c) if isinstance(c, int) else c
                          for c in tab_medie.columns]
 
-    tot = {anno: float(non_agg['Onere %d' % anno].fillna(0).sum()) for anno in ANNI}
+    tot = {anno: float(matrice['Onere %d' % anno].fillna(0).sum()) for anno in ANNI}
     stati_trovati = dom['Stato'].value_counts()
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
             ['File domande', os.path.basename(a.domande)],
@@ -478,8 +501,9 @@ def main():
             ['Domande lette', len(dom)],
             ['Domande senza Data Presentazione valida', int(dom['Anno'].isna().sum())],
             ['Domande negli stati ' + ', '.join(STATI_SCELTI), len(sel)],
-            ['  agganciate (Num Domanda presente nel file di abbinamento)', int(agganciata.sum())],
-            ['  NON agganciate (foglio "Domande non agganciate")', len(non_agg)],
+            ['  agganciate (Num Domanda presente nel file di abbinamento)', n_agg],
+            ['  NON agganciate (foglio "Domande non agganciate" e oneri della matrice)',
+             n_non_agg],
             ['  di cui senza media (anno di presentazione assente tra gli anni di inizio)',
              senza_media],
             ['  anni senza media', ', '.join(map(str, anni_senza))],
@@ -491,12 +515,18 @@ def main():
     info_df = pd.DataFrame(info).fillna('')
     info_df.columns = ['Voce', 'Valore'] + [''] * (info_df.shape[1] - 2)
 
+    # controllo: i totali della matrice e del dettaglio devono coincidere
+    for anno in ANNI:
+        d = float(non_agg['Onere %d' % anno].fillna(0).sum())
+        if abs(d - tot[anno]) > max(0.01, 1e-9 * abs(d)):      # oltre il centesimo
+            raise RuntimeError('totale onere %d diverso tra matrice (%.2f) e dettaglio (%.2f)'
+                               % (anno, tot[anno], d))
     if len(matrice) > MAX_RIGHE_XLSX or len(non_agg) > MAX_RIGHE_XLSX:
         raise RuntimeError('troppe righe per un foglio Excel')
     f_onere = {('Onere %d' % y): '#,##0.00' for y in ANNI}
     f_media = {('Media onere %d' % y): '#,##0.00' for y in ANNI}
     scrivi(a.output, [
-        ('Matrice', matrice, {'Anno': '0', 'Mese': '0', 'N. domande': '#,##0'}),
+        ('Matrice', matrice, dict(f_onere, **{'Anno': '0', 'Mese': '0', 'N. domande': '#,##0'})),
         ('Domande non agganciate', non_agg,
          dict(f_onere, **{'Data Nascita': 'dd/mm/yyyy', 'Data Presentazione': 'dd/mm/yyyy'})),
         ('Medie onere', tab_medie, dict(f_media, **{'N. individui': '#,##0'})),
@@ -504,7 +534,7 @@ def main():
     ])
 
     print('OK|%d|%d|%d|%d|%d|%d|%s|%.1f' % (
-        len(dom), len(matrice), len(sel), int(agganciata.sum()), len(non_agg), senza_media,
+        len(dom), len(matrice), len(sel), n_agg, n_non_agg, senza_media,
         '|'.join('%.2f' % tot[y] for y in ANNI), time.time() - t0))
 
 
