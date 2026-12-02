@@ -37,6 +37,11 @@ Fogli dell'output:
                           n. individui | media onere 2026 ... 2032
   Info                    conteggi e controlli
 
+Memoria: al massimo MAX_PROCESSI (2) fogli vengono letti contemporaneamente;
+se un processo viene terminato per mancanza di memoria, i fogli mancanti
+vengono riletti uno alla volta con un lettore "a basso consumo" che scorre il
+file riga per riga tenendo solo le colonne utili (piu' lento).
+
 Tempi: il file domande e i fogli dell'abbinamento vengono letti in parallelo
 (solo le colonne che servono) e il risultato di ogni lettura viene salvato in
 una cache nella cartella temporanea (%TEMP%\\analisi_domande_cache): se un file
@@ -59,7 +64,9 @@ import argparse
 import tempfile
 import traceback
 import datetime as dt
+import struct
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import pandas as pd
 
@@ -160,6 +167,8 @@ def apri_xlsx_grezzo(path):
 #    temporanea dell'utente: se il file non e' cambiato (stesso percorso,
 #    dimensione e data di modifica) non viene riletto.
 SCHEMA_CACHE = 1
+MAX_PROCESSI = 2          # fogli letti contemporaneamente (memoria!)
+PYTHON_32BIT = struct.calcsize('P') * 8 == 32
 FOGLI_DA_SALTARE = {'pivot', 'riepilogoanni', 'infoelaborazione', 'info'}
 CACHE_DIR = os.path.join(tempfile.gettempdir(), 'analisi_domande_cache')
 
@@ -193,9 +202,80 @@ def nomi_fogli(path):
         return apri_xlsx_grezzo(path)[0]
 
 
-def righe_foglio(path, nome):
-    """(righe del foglio, lettore usato). calamine, con il lettore di riserva
-    se calamine rifiuta il file."""
+def leggi_colonne_xlsx(path, nome, chiavi_utili):
+    """Lettore a BASSO CONSUMO di memoria per .xlsx/.xlsm: scorre il foglio
+    riga per riga (senza caricarlo tutto) e tiene SOLO le colonne la cui
+    intestazione, normalizzata con _chiave, e' in chiavi_utili. L'intestazione
+    e' la prima riga (entro le prime 50) che contiene una di queste colonne.
+    Restituisce [intestazione ridotta] + righe ridotte. Piu' lento di calamine,
+    ma la memoria usata dipende solo dalle colonne tenute."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+    z = zipfile.ZipFile(path)
+    wbx = ET.fromstring(z.read('xl/workbook.xml'))
+    rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+    target = {r.get('Id'): r.get('Target') for r in rels}
+    mappa = {}
+    for sh in wbx.iter(_NS + 'sheet'):
+        t = target.get(sh.get(_NS_REL + 'id'), '').lstrip('/')
+        mappa[sh.get('name')] = t if t.startswith('xl/') else 'xl/' + t
+    condivise = []
+    if 'xl/sharedStrings.xml' in z.namelist():
+        for _, el in ET.iterparse(z.open('xl/sharedStrings.xml')):
+            if el.tag == _NS + 'si':
+                condivise.append(''.join(t.text or '' for t in el.iter(_NS + 't')))
+                el.clear()
+
+    def valore(c):
+        tipo = c.get('t')
+        v = c.find(_NS + 'v')
+        if tipo == 's':
+            return condivise[int(v.text)] if v is not None and v.text else None
+        if tipo == 'inlineStr':
+            return ''.join(t.text or '' for t in c.iter(_NS + 't'))
+        if v is None or v.text is None:
+            return None
+        if tipo in (None, 'n'):
+            try:
+                return float(v.text)
+            except ValueError:
+                return v.text
+        return v.text
+
+    out, lettere, n_righe = [], None, 0
+    for _, el in ET.iterparse(z.open(mappa[nome])):
+        if el.tag != _NS + 'row':
+            continue
+        n_righe += 1
+        if lettere is None:
+            # ancora in cerca dell'intestazione: riga completa
+            celle = [(c.get('r') or '').rstrip('0123456789') for c in el.iter(_NS + 'c')]
+            vals = [valore(c) for c in el.iter(_NS + 'c')]
+            utili = [(l, v) for l, v in zip(celle, vals)
+                     if v is not None and _chiave(v) in chiavi_utili]
+            if utili:
+                lettere = [l for l, _ in utili]
+                pos = {l: i for i, l in enumerate(lettere)}
+                out.append([v for _, v in utili])
+            elif n_righe > 50:
+                break
+        else:
+            riga = [None] * len(lettere)
+            for c in el.iter(_NS + 'c'):
+                i = pos.get((c.get('r') or '').rstrip('0123456789'))
+                if i is not None:
+                    riga[i] = valore(c)
+            out.append(riga)
+        el.clear()
+    return out
+
+
+def righe_foglio(path, nome, modo='calamine', chiavi_utili=None):
+    """(righe del foglio, lettore usato). Con modo='calamine': calamine, con il
+    lettore di riserva se calamine rifiuta il file. Con modo='basso_consumo'
+    (.xlsx/.xlsm): leggi_colonne_xlsx, solo le colonne in chiavi_utili."""
+    if modo == 'basso_consumo' and path.lower().endswith(('.xlsx', '.xlsm')):
+        return leggi_colonne_xlsx(path, nome, chiavi_utili), 'basso consumo di memoria'
     if path.lower().endswith(('.csv', '.txt')):
         grezzo = open(path, 'rb').read()
         try:
@@ -294,7 +374,7 @@ def _testi(valori):
     return ['' if v is None else str(v).strip() for v in valori]
 
 
-def _leggi_domande(path):
+def _leggi_domande(path, modo):
     csv_ = path.lower().endswith(('.csv', '.txt'))
     nomi = ['csv'] if csv_ else nomi_fogli(path)
     parti, lettori = [], set()
@@ -302,7 +382,7 @@ def _leggi_domande(path):
     for nome in nomi:
         if _chiave(nome) in FOGLI_DA_SALTARE:
             continue
-        righe, lettore = righe_foglio(path, nome)
+        righe, lettore = righe_foglio(path, nome, modo, set(richieste))
         h = next((i for i, r in enumerate(righe[:50])
                   if any(_chiave(v) == 'numdomanda' for v in r if v is not None)), None)
         if h is None:
@@ -334,10 +414,14 @@ def _leggi_domande(path):
     return {'df': pd.concat(parti, ignore_index=True), 'lettore': ', '.join(sorted(lettori))}
 
 
-def _leggi_foglio_abb(path, nome):
+CHIAVI_ABB = {'moredinumdomanda', 'numdomanda', 'annoiniziobeneficio'} | \
+    {'onere%dcalcolato' % a for a in ANNI}
+
+
+def _leggi_foglio_abb(path, nome, modo):
     """Num Domanda presenti nel foglio e, per il foglio Abbinamento, anno di
     inizio e oneri calcolati."""
-    righe, lettore = righe_foglio(path, nome)
+    righe, lettore = righe_foglio(path, nome, modo, CHIAVI_ABB)
     ris = {'foglio': nome, 'domande': [], 'abb': None, 'lettore': lettore}
     if not righe:
         return ris
@@ -369,15 +453,15 @@ def _leggi_foglio_abb(path, nome):
     return ris
 
 
-def _esegui(compito):
+def _esegui(compito, modo='calamine'):
     """Un compito di lettura (in un processo separato), passando dalla cache."""
     tipo, path, foglio = compito
     if tipo == 'domande':
-        return _cache(tipo, path, '', lambda: _leggi_domande(path))
-    return _cache(tipo, path, foglio, lambda: _leggi_foglio_abb(path, foglio))
+        return _cache(tipo, path, '', lambda: _leggi_domande(path, modo))
+    return _cache(tipo, path, foglio, lambda: _leggi_foglio_abb(path, foglio, modo))
 
 
-def leggi_tutto(path_domande, path_abb):
+def leggi_tutto(path_domande, path_abb, basso_consumo=False):
     """Legge in parallelo il file domande e i fogli utili dell'abbinamento.
     Restituisce (domande, insieme dei Num Domanda agganciati, DataFrame del
     foglio Abbinamento, righe di dettaglio per il foglio Info)."""
@@ -385,12 +469,50 @@ def leggi_tutto(path_domande, path_abb):
     if not any(_chiave(f) == 'abbinamento' for f in fogli):
         raise ValueError('nel file di abbinamento manca il foglio "Abbinamento"')
     compiti = [('domande', path_domande, '')] + [('abb', path_abb, f) for f in fogli]
-    n = min(len(compiti), max(1, os.cpu_count() or 1))
-    if n > 1:
-        with ProcessPoolExecutor(max_workers=n) as ex:
-            risultati = list(ex.map(_esegui, compiti))
+    risultati = [None] * len(compiti)
+    if basso_consumo:                    # scelto dall'utente: niente calamine
+        n = 0
+    # 1) calamine in parallelo, al massimo MAX_PROCESSI fogli insieme (ogni
+    #    foglio grande occupa centinaia di MB durante la lettura)
     else:
-        risultati = [_esegui(c) for c in compiti]
+        n = min(len(compiti), MAX_PROCESSI, max(1, os.cpu_count() or 1))
+    try:
+        if n == 0:
+            raise BrokenProcessPool('lettura a basso consumo richiesta')
+        with ProcessPoolExecutor(max_workers=n) as ex:
+            futuri = [ex.submit(_esegui, c) for c in compiti]
+            for i, f in enumerate(futuri):
+                try:
+                    risultati[i] = f.result()
+                except BrokenProcessPool:
+                    raise
+                except MemoryError:
+                    pass
+    except BrokenProcessPool:
+        pass                 # un processo e' stato terminato (di solito: memoria)
+    # 2) ripiego: i fogli non ancora letti con il lettore a basso consumo di
+    #    memoria, prima ancora 2 alla volta, poi (se serve) uno alla volta;
+    #    sempre in processi separati, cosi' un errore di memoria non chiude lo script
+    for n_rip in (MAX_PROCESSI, 1):
+        mancanti = [i for i, r in enumerate(risultati) if r is None]
+        if not mancanti:
+            break
+        try:
+            with ProcessPoolExecutor(max_workers=min(n_rip, len(mancanti))) as ex:
+                futuri = {i: ex.submit(_esegui, compiti[i], 'basso_consumo') for i in mancanti}
+                for i, f in futuri.items():
+                    risultati[i] = f.result()
+        except BrokenProcessPool:
+            continue
+    mancanti = [i for i, r in enumerate(risultati) if r is None]
+    if mancanti:
+        c = compiti[mancanti[0]]
+        raise MemoryError(
+            'memoria insufficiente per leggere %s%s anche con il lettore a basso consumo. '
+            '%sChiudere altri programmi e riprovare.'
+            % (os.path.basename(c[1]), (' / ' + c[2]) if c[2] else '',
+               'Python e\' a 32 bit (massimo ~2 GB di memoria): installare la versione '
+               'a 64 bit da python.org. ' if PYTHON_32BIT else ''))
     dom = risultati[0]['df']
     agganciate, abb, dettaglio = set(), None, []
     dettaglio.append(['File domande', '%d righe' % len(dom), risultati[0]['lettore'],
@@ -473,11 +595,13 @@ def main():
     ap.add_argument('domande')
     ap.add_argument('abbinamento')
     ap.add_argument('output')
+    ap.add_argument('--basso-consumo', action='store_true',
+                    help='usa subito il lettore a basso consumo di memoria')
     a = ap.parse_args()
 
     # --- lettura (in parallelo, con cache)
     pulisci_cache()
-    dom, domande_abb, abb, dettaglio_lettura = leggi_tutto(a.domande, a.abbinamento)
+    dom, domande_abb, abb, dettaglio_lettura = leggi_tutto(a.domande, a.abbinamento, a.basso_consumo)
     dom = dom[dom['Num Domanda'] != ''].copy()
     # stato nella grafia standard (maiuscole/spazi diversi -> stessa riga della matrice)
     standard = {re.sub(r'\s+', ' ', x.lower()): x for x in STATI}
@@ -549,6 +673,7 @@ def main():
         info.append(['Totale onere %d delle domande non agganciate' % anno, tot[anno]])
     info += [[], ['Stato', 'N. domande']] + [[s, int(n)] for s, n in stati_trovati.items()]
     info += [[], ['Lettura', 'Contenuto', 'Lettore', 'Origine']] + dettaglio_lettura
+    info += [['Python', '%d bit' % (struct.calcsize('P') * 8)]]
     info_df = pd.DataFrame(info).fillna('')
     nomi = ['Voce', 'Valore', 'Lettore', 'Origine']
     info_df.columns = (nomi + ['Colonna %d' % i for i in range(5, info_df.shape[1] + 1)])[:info_df.shape[1]]

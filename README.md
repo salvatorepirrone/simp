@@ -468,3 +468,13 @@ modifica) non viene riletto. Test con 500.000 domande e un abbinamento di
 450.000 righe: ~29 s la prima volta, ~8 s le volte successive (prima di questa
 ottimizzazione: 103 s). Il foglio `Info` dice cosa e' stato letto e cosa preso
 dalla cache.
+
+Memoria: la lettura veloce (calamine) carica in memoria l'intero foglio
+(fino a ~1,7 GB per 500.000 domande con 36 colonne), quindi si leggono al
+massimo 2 fogli insieme. Se un processo viene terminato per mancanza di
+memoria, lo script rilegge da solo i fogli mancanti con un lettore **a basso
+consumo** (scorre il file riga per riga e tiene solo le colonne utili: 3-6
+volte meno memoria, ~2 volte piu' lento; risultati identici). Con la
+costante VBA `LETTURA_BASSO_CONSUMO = True` si usa subito quel lettore. Il
+foglio `Info` riporta il lettore usato e se Python e' a 32 bit (in quel caso
+installare la versione a 64 bit).

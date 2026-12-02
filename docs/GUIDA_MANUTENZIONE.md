@@ -306,6 +306,14 @@ duplicati.
   modo di leggere o convertire i dati, **incrementare `SCHEMA_CACHE`** per
   invalidare le letture gia' salvate. Per svuotarla basta cancellare la
   cartella.
+- **Memoria**: calamine tiene in memoria il foglio intero (1,5-1,8 GB per i
+  fogli piu' grandi): per questo `MAX_PROCESSI = 2`. Se un processo muore
+  (`BrokenProcessPool`, tipicamente "memory allocation ... failed"), i fogli
+  mancanti vengono riletti con `leggi_colonne_xlsx` (streaming XML, solo le
+  colonne in `CAMPI_DOMANDE` / `CHIAVI_ABB`), prima 2 alla volta, poi uno alla
+  volta. Opzione `--basso-consumo` (costante VBA `LETTURA_BASSO_CONSUMO`) per
+  usarlo subito. Lo stesso schema si puo' applicare agli altri script se
+  danno errori di memoria.
 
 ---
 
@@ -442,6 +450,7 @@ EstraiLiquidati). La modifica e' nella funzione di lettura di
 | Errore 9 *Indice non compreso nell'intervallo* nel messaggio finale | indici `p(i)` disallineati con la riga `OK|...` | riallineare (vedi 3.2) |
 | Errore 5 su `Left(...)` | lunghezza negativa | vedi 6.4 |
 | *Tipo non corrispondente* su `UBound` | `Range.Value` di una sola cella | gestire il caso di una riga (gia' fatto in `CreaRiepilogoAnni`) |
+| *memory allocation of ... bytes failed* / *A process in the process pool was terminated abruptly* | memoria insufficiente durante la lettura di fogli grandi | AnalisiDomande ripiega da solo sul lettore a basso consumo; altrimenti `LETTURA_BASSO_CONSUMO = True`, chiudere altri programmi, usare Python a 64 bit |
 | *le colonne "Onere ... calcolato" sono vuote* (AnalisiDomande) | file di abbinamento mai salvato da Excel | rilanciare AbbinaMorediPop (salva da sola) o aprire e salvare il file |
 | Codici fiscali ripetuti nel foglio Abbinamento | script vecchio senza depurazione | aggiornare `abbina_moredi_pop.py`; controllare i fogli Duplicati |
 

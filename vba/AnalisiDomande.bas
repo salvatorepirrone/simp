@@ -39,6 +39,10 @@ Private Const SCRIPT_NAME As String = "analisi_domande.py"
 Private Const PYTHON_EXE_OVERRIDE As String = ""   ' es. "C:\Python312\python.exe"
 Private Const SCRIPT_DIR_OVERRIDE As String = ""   ' es. "C:\...\Scripts\"
 Private Const TIMEOUT_SEC As Long = 1800
+' True = legge i file con il lettore "a basso consumo" di memoria (piu' lento,
+' ~2 volte). Utile se il PC ha poca memoria: con False lo script prova prima
+' la lettura veloce e passa da solo al basso consumo se la memoria non basta.
+Private Const LETTURA_BASSO_CONSUMO As Boolean = False
 Private Const REG_APP As String = "SIMP_Pensioni"
 Private Const REG_SEZ As String = "AnalisiDomande"
 
@@ -91,7 +95,7 @@ Sub AnalisiDomande()
     Open batPath For Output As #f
     Print #f, "@echo off"
     Print #f, """" & py & """ """ & script & """ """ & domande & """ """ & abbinamento & """ """ & _
-              outXlsx & """ 1> """ & logPath & """ 2> """ & errPath & """"
+              outXlsx & """" & IIf(LETTURA_BASSO_CONSUMO, " --basso-consumo", "") & " 1> """ & logPath & """ 2> """ & errPath & """"
     Print #f, "if %ERRORLEVEL% NEQ 0 type """ & errPath & """ >> """ & logPath & """"
     Close #f
 
