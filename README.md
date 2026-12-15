@@ -507,9 +507,18 @@ INDENNITA', STATO DOMANDA, ONERE (date `aaaammgg`). I codici restano testo
     dell'anno)
   - `Mesi altri anni`, `Onere altri anni`: la parte fuori dal 2022-2026, cosi'
     per ogni domanda la somma degli oneri annui + altri anni = ONERE
+- **Scadenza corretta** (in fondo al CSV): dai fogli `Domande di prestazione`
+  e `decodifica precoci` (letti da tutti i file): codice fiscale della
+  graduatoria -> decodifica -> Id Univoco -> domanda. Se la domanda c'e', la
+  scadenza corretta e' la maggiore tra SCADENZA INDENNITA' e il primo giorno
+  del mese successivo alla Data Presentazione (con piu' domande, la prima per
+  data); se non c'e', 01/01/2027. Colonne: Id Univoco, Esito aggancio, N.
+  domande, Num Domanda, Data domanda, Scadenza corretta, Mesi corretti,
+  Mesi/Onere corretto 2022-2026 e altri anni (onere corretto = onere mensile
+  originale x mesi corretti).
 - **Excel**, foglio `Matrice`: `Anno decorrenza | Anno fine | Anno onere |
   Categoria | Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda
-  | Importo (somma) | Numero (domande)`. Ogni domanda conta in ogni anno onere
+  | Importo | Importo corretto | Numero | Numero corretto`. Ogni domanda conta in ogni anno onere
   in cui ha mesi di fruizione; le domande senza mesi nel periodo compaiono
   con Anno onere vuoto e Importo 0. Foglio `Info`: totali e controlli.
 

@@ -31,10 +31,25 @@ scrutinio | tutte le colonne del foglio | e, a seguire:
                    (cosi' Onere 2022 + ... + Onere 2026 + Onere altri anni =
                    ONERE per ogni domanda con mesi > 0)
 
+SCADENZA CORRETTA (colonne in fondo al CSV): dai fogli "Domande di
+prestazione" (Num Domanda, Id Univoco, ..., Data Presentazione, ...) e
+"decodifica precoci" (Id Univoco <-> codice fiscale), letti da tutti i file:
+  codice fiscale della graduatoria -> decodifica -> Id Univoco -> domande
+  - domanda trovata: Scadenza corretta = la maggiore tra la SCADENZA
+    INDENNITA' e il primo giorno del mese successivo alla Data Presentazione
+    (se l'Id ha piu' domande si usa la prima per data);
+  - domanda non trovata: Scadenza corretta = 01/01/2027.
+  Colonne: Id Univoco | Esito aggancio | N. domande prestazione | Num Domanda
+  prestazione | Data domanda prestazione | Scadenza corretta | Mesi corretti |
+  Mesi corretti AAAA | Onere corretto AAAA (= Onere mensile x Mesi corretti
+  AAAA) | Mesi/Onere corretto altri anni.
+
 Excel:
   Matrice  Anno decorrenza | Anno fine | Anno onere | Categoria |
            Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda |
-           Importo (somma dell'onere dell'anno) | Numero (domande)
+           Importo (somma dell'onere dell'anno) | Importo corretto (con la
+           scadenza corretta) | Numero (domande con fruizione nell'anno) |
+           Numero corretto (domande con fruizione corretta nell'anno)
            Una riga per ogni combinazione; ogni domanda conta in ogni anno
            onere (2022-2026) in cui ha mesi di fruizione. Le domande senza
            mesi nel periodo compaiono con Anno onere vuoto e Importo 0, cosi'
@@ -44,7 +59,8 @@ Excel:
 
 Output su stdout (letto dalla macro VBA):
   OK|n_file|n_fogli|n_domande|righe_matrice|tot_onere|tot_ripartito_2022_2026|
-    tot_altri_anni|domande_mesi_zero|date_non_valide|onere_non_numerico|secondi
+    tot_altri_anni|domande_mesi_zero|date_non_valide|onere_non_numerico|secondi|
+    domande_trovate|domande_non_trovate|tot_onere_corretto_2022_2026|piu_domande
   oppure  ERRORE|messaggio
 """
 import os
@@ -64,6 +80,7 @@ RE_FOGLIO = re.compile(r'^\s*graduatoria\s*(\d{4})\s*(.*)$', re.IGNORECASE)
 MAX_RIGHE_XLSX = 1_048_575
 # colonne usate nei calcoli (chiave normalizzata -> nome interno)
 CHIAVI = {
+    'codicefiscale': 'cf',
     'categoria': 'categoria',
     'tipoattivitagravosa': 'gravosa',
     'tipologiawebdom': 'tipologia',
@@ -72,6 +89,10 @@ CHIAVI = {
     'statodomanda': 'stato',
     'onere': 'onere',
 }
+
+
+SCADENZA_SE_NON_TROVATA = (2027, 1, 1)    # scadenza corretta se la domanda non c'e'
+RE_CF = re.compile(r'^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$')
 
 
 def _chiave(nome):
@@ -167,7 +188,8 @@ def leggi_fogli(path):
             return cache[n]
         # prova subito i fogli utili: se calamine rifiuta il file si usa la riserva
         for n in wb.sheet_names:
-            if RE_FOGLIO.match(n):
+            if RE_FOGLIO.match(n) or _chiave(n) == 'domandediprestazione' \
+                    or _chiave(n).startswith('decodifica'):
                 leggi(n)
         return wb.sheet_names, leggi, 'calamine'
     except ImportError:
@@ -256,12 +278,96 @@ def mesi_per_anno(dec, sca):
     return tot, per_anno, tot - sum(per_anno.values())
 
 
+def _codice(v):
+    """Id Univoco / Num Domanda come testo (senza '.0')."""
+    t = testo(v)
+    return t[:-2] if t.endswith('.0') else t
+
+
+def leggi_domande_prestazione(righe, etichetta):
+    """Foglio "Domande di prestazione" -> {Id Univoco: [(data presentazione,
+    num domanda, stato), ...]}."""
+    h = next((i for i, r in enumerate(righe[:20])
+              if 'idunivoco' in [_chiave(c) for c in r if c is not None]), None)
+    if h is None:
+        raise ValueError('%s: colonna "Id Univoco" non trovata' % etichetta)
+    chiavi = [_chiave(c) if c is not None else '' for c in righe[h]]
+    for k in ('idunivoco', 'datapresentazione'):
+        if k not in chiavi:
+            raise ValueError('%s: colonna mancante (%s)' % (etichetta, k))
+    i_id, i_data = chiavi.index('idunivoco'), chiavi.index('datapresentazione')
+    i_num = chiavi.index('numdomanda') if 'numdomanda' in chiavi else None
+    i_stato = chiavi.index('stato') if 'stato' in chiavi else None
+    out = {}
+    for r in righe[h + 1:]:
+        if i_id >= len(r):
+            continue
+        id_ = _codice(r[i_id])
+        d = data(r[i_data]) if i_data < len(r) else None
+        if not id_ or d is None:
+            continue
+        out.setdefault(id_, []).append(
+            (d, _codice(r[i_num]) if i_num is not None and i_num < len(r) else '',
+             testo(r[i_stato]) if i_stato is not None and i_stato < len(r) else ''))
+    return out
+
+
+def leggi_decodifica(righe, etichetta):
+    """Foglio "decodifica precoci" -> {codice fiscale: Id Univoco}. Colonna ID
+    riconosciuta dal nome (Id Univoco, ID, ...), colonna CF dal nome o dal
+    contenuto (16 caratteri)."""
+    for h, r in enumerate(righe[:20]):
+        chiavi = [_chiave(c) if c is not None else '' for c in r]
+        i_id = next((j for j, k in enumerate(chiavi)
+                     if k in ('idunivoco', 'id', 'idanonimo') or k.startswith('idunivoco')), None)
+        if i_id is None:
+            continue
+        i_cf = next((j for j, k in enumerate(chiavi)
+                     if k in ('codicefiscale', 'cf', 'codfisc', 'codicefisc')), None)
+        if i_cf is None:                     # dal contenuto
+            campione = righe[h + 1:h + 201]
+            migliore, quota = None, 0.0
+            for j in range(len(chiavi)):
+                vals = [str(x[j]).strip().upper() for x in campione
+                        if j < len(x) and x[j] not in (None, '')]
+                if vals:
+                    q = sum(bool(RE_CF.match(v)) for v in vals) / len(vals)
+                    if q > quota:
+                        migliore, quota = j, q
+            i_cf = migliore if quota >= 0.5 else None
+        if i_cf is None:
+            raise ValueError('%s: colonna del codice fiscale non trovata' % etichetta)
+        out = {}
+        for x in righe[h + 1:]:
+            if max(i_id, i_cf) < len(x):
+                cf, id_ = testo(x[i_cf]).upper().replace(' ', ''), _codice(x[i_id])
+                if cf and id_:
+                    out.setdefault(cf, id_)
+        return out
+    raise ValueError('%s: colonna "Id Univoco" non trovata' % etichetta)
+
+
+def mese_successivo(d):
+    """Primo giorno del mese successivo a d (anno, mese, giorno)."""
+    return (d[0] + 1, 1, 1) if d[1] == 12 else (d[0], d[1] + 1, 1)
+
+
 # ----------------------------------------------------------------------------
 def elabora_file(path):
     nome_file = os.path.basename(path)
     fogli, leggi, lettore = leggi_fogli(path)
     record, info, intestazione = [], [], None
+    domande, decod = {}, {}
     for f in fogli:
+        k = _chiave(f)
+        if k == 'domandediprestazione':
+            for id_, l in leggi_domande_prestazione(leggi(f), '%s / %s' % (nome_file, f)).items():
+                domande.setdefault(id_, []).extend(l)
+            continue
+        if k.startswith('decodifica'):
+            for cf, id_ in leggi_decodifica(leggi(f), '%s / %s' % (nome_file, f)).items():
+                decod.setdefault(cf, id_)
+            continue
         m = RE_FOGLIO.match(f)
         if not m:
             continue
@@ -312,11 +418,48 @@ def elabora_file(path):
                 'onere_ko': on_ko,
                 'onere': on, 'mesi': mesi, 'mensile': mensile, 'per_anno': per_anno,
                 'mesi_altri': mesi_altri,
+                'cf': testo(cella('cf')).upper().replace(' ', ''), 'dec': dec, 'sca': sca,
             })
         info.append([nome_file, f, anno_grad, scrutinio, n_righe, tot_onere, lettore])
-    if not info:
-        raise ValueError('%s: nessun foglio "Graduatoria aaaa"' % nome_file)
-    return record, info, intestazione
+    if not info and not domande and not decod:
+        raise ValueError('%s: nessun foglio "Graduatoria aaaa", "Domande di prestazione" '
+                         'o "decodifica precoci"' % nome_file)
+    return record, info, intestazione, domande, decod
+
+
+def correggi_scadenze(record, domande, decod):
+    """Scadenza corretta e oneri corretti per ogni record:
+    - domanda di prestazione trovata (CF -> decodifica -> Id Univoco -> domanda):
+      la maggiore tra la scadenza della graduatoria e il primo giorno del mese
+      successivo alla Data Presentazione della domanda (se ci sono piu' domande
+      per lo stesso Id si usa la prima per data);
+    - domanda non trovata: SCADENZA_SE_NON_TROVATA (1/1/2027).
+    Gli oneri corretti usano lo stesso onere mensile (ONERE / mesi originali)."""
+    conta = {}
+    for x in record:
+        id_ = decod.get(x['cf']) if x['cf'] else None
+        lista = domande.get(id_, []) if id_ else []
+        if not x['cf']:
+            esito = 'Codice fiscale vuoto'
+        elif id_ is None:
+            esito = 'CF assente nella decodifica'
+        elif not lista:
+            esito = 'Nessuna domanda per l\'Id Univoco'
+        else:
+            esito = 'Domanda trovata'
+        conta[esito] = conta.get(esito, 0) + 1
+        if lista:
+            prima = min(lista)                      # domanda con la data minore
+            dom = prima[0]
+            cand = mese_successivo(dom)
+            sca_c = max(x['sca'], cand) if x['sca'] else cand
+        else:
+            dom, sca_c = None, SCADENZA_SE_NON_TROVATA
+        mesi_c, per_anno_c, altri_c = mesi_per_anno(x['dec'], sca_c)
+        x.update({'id': id_ or '', 'data_dom': dom, 'n_dom': len(lista), 'esito': esito,
+                  'sca_c': sca_c, 'mesi_c': mesi_c, 'per_anno_c': per_anno_c,
+                  'altri_c': altri_c, 'num_dom': prima[1] if lista else ''})
+    return conta
 
 
 def scrivi_csv(path, record, intestazione):
@@ -324,18 +467,32 @@ def scrivi_csv(path, record, intestazione):
 
     def num(x):
         return ('%.2f' % x).replace('.', ',')
+
+    def gma(d):
+        return '%02d/%02d/%04d' % (d[2], d[1], d[0]) if d else ''
     with open(tmp, 'w', newline='', encoding='utf-8-sig') as fh:
         w = csv.writer(fh, delimiter=';')
         w.writerow(['File', 'Foglio', 'Graduatoria', 'Scrutinio'] + intestazione +
                    ['Mesi fruizione', 'Onere mensile'] +
                    ['Mesi %d' % a for a in ANNI] + ['Onere %d' % a for a in ANNI] +
-                   ['Mesi altri anni', 'Onere altri anni'])
+                   ['Mesi altri anni', 'Onere altri anni'] +
+                   ['Id Univoco', 'Esito aggancio', 'N. domande prestazione',
+                    'Num Domanda prestazione', 'Data domanda prestazione', 'Scadenza corretta',
+                    'Mesi corretti'] +
+                   ['Mesi corretti %d' % a for a in ANNI] +
+                   ['Onere corretto %d' % a for a in ANNI] +
+                   ['Mesi corretti altri anni', 'Onere corretto altri anni'])
         for x in record:
             w.writerow([x['file'], x['foglio'], x['graduatoria'], x['scrutinio']] + x['valori'] +
                        [x['mesi'], num(x['mensile'])] +
                        [x['per_anno'][a] for a in ANNI] +
                        [num(x['mensile'] * x['per_anno'][a]) for a in ANNI] +
-                       [x['mesi_altri'], num(x['mensile'] * x['mesi_altri'])])
+                       [x['mesi_altri'], num(x['mensile'] * x['mesi_altri'])] +
+                       [x['id'], x['esito'], x['n_dom'], x['num_dom'], gma(x['data_dom']),
+                        gma(x['sca_c']), x['mesi_c']] +
+                       [x['per_anno_c'][a] for a in ANNI] +
+                       [num(x['mensile'] * x['per_anno_c'][a]) for a in ANNI] +
+                       [x['altri_c'], num(x['mensile'] * x['altri_c'])])
     os.replace(tmp, path)
 
 
@@ -347,20 +504,28 @@ def matrice(record):
                 'Tipologia': x['tipologia'],
                 'Graduatoria': ('%d %s' % (x['graduatoria'], x['scrutinio'])).strip(),
                 'Stato domanda': x['stato']}
-        anni = [a for a in ANNI if x['per_anno'][a] > 0]
+        # anni con mesi di fruizione, originali o corretti
+        anni = [a for a in ANNI if x['per_anno'][a] > 0 or x['per_anno_c'][a] > 0]
         if not anni:
-            righe.append(dict(base, **{'Anno onere': None, 'Importo': 0.0, 'Numero': 1}))
+            righe.append(dict(base, **{'Anno onere': None, 'Importo': 0.0,
+                                       'Importo corretto': 0.0, 'Numero': 1,
+                                       'Numero corretto': 1}))
         for a in anni:
-            righe.append(dict(base, **{'Anno onere': a,
-                                       'Importo': x['mensile'] * x['per_anno'][a],
-                                       'Numero': 1}))
+            righe.append(dict(base, **{
+                'Anno onere': a,
+                'Importo': x['mensile'] * x['per_anno'][a],
+                'Importo corretto': x['mensile'] * x['per_anno_c'][a],
+                'Numero': 1 if x['per_anno'][a] > 0 else 0,
+                'Numero corretto': 1 if x['per_anno_c'][a] > 0 else 0}))
     df = pd.DataFrame(righe)
     dim = ['Anno decorrenza', 'Anno fine', 'Anno onere', 'Categoria',
            "Tipo attivita' gravosa", 'Tipologia', 'Graduatoria', 'Stato domanda']
     for c in ['Anno decorrenza', 'Anno fine', 'Anno onere']:
         df[c] = df[c].astype('Int64')
     m = (df.groupby(dim, dropna=False, sort=True)
-         .agg(Importo=('Importo', 'sum'), Numero=('Numero', 'sum')).reset_index())
+         .agg(**{'Importo': ('Importo', 'sum'), 'Importo corretto': ('Importo corretto', 'sum'),
+                 'Numero': ('Numero', 'sum'), 'Numero corretto': ('Numero corretto', 'sum')})
+         .reset_index())
     return m
 
 
@@ -391,9 +556,9 @@ def scrivi_xlsx(path, m, info):
             if v is None or (isinstance(v, float) and v != v) or v is pd.NA:
                 continue
             c = m.columns[j]
-            if c == 'Importo':
+            if c in ('Importo', 'Importo corretto'):
                 ws.write_number(i, j, float(v), f_imp)
-            elif c == 'Numero':
+            elif c in ('Numero', 'Numero corretto'):
                 ws.write_number(i, j, int(v), f_int)
             elif isinstance(v, str):
                 ws.write_string(i, j, v)
@@ -428,14 +593,23 @@ def main():
         raise RuntimeError('nessun file indicato')
 
     record, info_fogli, intest = [], [], None
+    domande, decod = {}, {}
     for f in files:
-        r, i, h = elabora_file(f)
-        if intest is None:
-            intest = h
-        elif h != intest:
-            raise RuntimeError('%s: colonne diverse dal primo file letto' % os.path.basename(f))
+        r, i, h, dm, dc = elabora_file(f)
+        if h is not None:
+            if intest is None:
+                intest = h
+            elif h != intest:
+                raise RuntimeError('%s: colonne diverse dal primo file letto' % os.path.basename(f))
         record += r
         info_fogli += i
+        for id_, l in dm.items():
+            domande.setdefault(id_, []).extend(l)
+        for cf, id_ in dc.items():
+            decod.setdefault(cf, id_)
+    if not record:
+        raise RuntimeError('nessun foglio "Graduatoria aaaa" nei file indicati')
+    conta = correggi_scadenze(record, domande, decod)
 
     scrivi_csv(a.output_csv, record, intest)
     m = matrice(record)
@@ -448,6 +622,9 @@ def main():
     mesi_zero = sum(1 for x in record if x['mesi'] == 0)
     onere_mesi_zero = sum(x['onere'] for x in record if x['mesi'] == 0)
     date_ko = sum(1 for x in record if x['date_ko'])
+    corretto = sum(x['mensile'] * x['per_anno_c'][y] for x in record for y in ANNI)
+    piu_domande = sum(1 for x in record if x['n_dom'] > 1)
+    mensile_zero = sum(1 for x in record if x['mesi'] == 0 and x['mesi_c'] > 0 and x['onere'] > 0)
     onere_ko = sum(1 for x in record if x['onere_ko'])
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
             ['File', len(files)],
@@ -463,13 +640,24 @@ def main():
             ['ONERE non numerico (considerato 0)', onere_ko],
             ['Righe della matrice', len(m)],
             [],
+            ['SCADENZA CORRETTA', ''],
+            ['Righe "Domande di prestazione" lette (Id Univoco distinti)', len(domande)],
+            ['Codici fiscali nella decodifica', len(decod)]] + \
+           [['  ' + k, v] for k, v in sorted(conta.items())] + \
+           [['  di cui con piu\' domande di prestazione (usata la prima per data)', piu_domande],
+            ['Onere corretto %d-%d' % (ANNI[0], ANNI[-1]), corretto],
+            ['Domande con ONERE > 0 ma 0 mesi originali (onere mensile non calcolabile, '
+             'onere corretto = 0)', mensile_zero],
+            [],
             ['File', 'Foglio', 'Graduatoria', 'Scrutinio', 'Domande', 'Totale ONERE', 'Lettore']]
     info += info_fogli
     scrivi_xlsx(a.output_xlsx, m, info)
 
-    print('OK|%d|%d|%d|%d|%.2f|%.2f|%.2f|%d|%d|%d|%.1f' % (
+    print('OK|%d|%d|%d|%d|%.2f|%.2f|%.2f|%d|%d|%d|%.1f|%d|%d|%.2f|%d' % (
         len(files), len(info_fogli), len(record), len(m), tot, ripartito, altri,
-        mesi_zero, date_ko, onere_ko, time.time() - t0))
+        mesi_zero, date_ko, onere_ko, time.time() - t0,
+        conta.get('Domanda trovata', 0), len(record) - conta.get('Domanda trovata', 0),
+        corretto, piu_domande))
 
 
 if __name__ == '__main__':

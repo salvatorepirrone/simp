@@ -18,10 +18,16 @@ Attribute VB_Name = "modAccodaGraduatorie"
 '   CSV    tutti i record accodati (file, foglio, graduatoria, scrutinio + le
 '          colonne del foglio) e a seguire: Mesi fruizione (dal mese di
 '          decorrenza al mese di scadenza escluso), Onere mensile (ONERE / mesi),
-'          Mesi 2022 ... 2026, Onere 2022 ... 2026, Mesi/Onere altri anni
+'          Mesi 2022 ... 2026, Onere 2022 ... 2026, Mesi/Onere altri anni;
+'          poi la SCADENZA CORRETTA e gli oneri corretti: CF della graduatoria
+'          -> foglio "decodifica precoci" -> Id Univoco -> foglio "Domande di
+'          prestazione"; domanda trovata: la maggiore tra la scadenza e il primo
+'          giorno del mese successivo alla Data Presentazione; non trovata:
+'          01/01/2027. Onere corretto AAAA = onere mensile x mesi corretti AAAA
 '   Excel  Matrice: Anno decorrenza | Anno fine | Anno onere | Categoria |
 '          Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda |
-'          Importo (somma) | Numero (domande); Info: controlli e totali
+'          Importo | Importo corretto | Numero | Numero corretto;
+'          Info: controlli e totali
 '
 ' PREREQUISITI:
 '   py -m pip install pandas python-calamine openpyxl xlsxwriter
@@ -135,7 +141,8 @@ Sub AccodaGraduatorie()
     ' Risposta di Python (indici dell'array p dopo lo Split):
     '  0 OK | 1 n_file | 2 n_fogli | 3 n_domande | 4 righe_matrice | 5 tot_onere |
     '  6 tot_ripartito_2022_2026 | 7 tot_altri_anni | 8 domande_mesi_zero |
-    '  9 date_non_valide | 10 onere_non_numerico | 11 secondi
+    '  9 date_non_valide | 10 onere_non_numerico | 11 secondi | 12 domande_trovate |
+    ' 13 domande_non_trovate | 14 tot_onere_corretto | 15 piu_domande
     Dim p() As String, msg As String
     p = Split(Split(txt, vbCrLf)(0), "|")
     Workbooks.Open outXlsx
@@ -153,6 +160,11 @@ Sub AccodaGraduatorie()
     If Val(Campo(p, 10)) > 0 Then
         msg = msg & "ATTENZIONE: ONERE non numerico (considerato 0): " & N(Campo(p, 10)) & vbCrLf
     End If
+    msg = msg & vbCrLf & "Scadenza corretta (domande di prestazione):" & vbCrLf
+    msg = msg & "   domanda trovata: " & N(Campo(p, 12)) & _
+          IIf(Val(Campo(p, 15)) > 0, " (di cui con piu' domande: " & N(Campo(p, 15)) & ")", "") & vbCrLf
+    msg = msg & "   non trovata (scadenza 01/01/2027): " & N(Campo(p, 13)) & vbCrLf
+    msg = msg & "   onere corretto 2022-2026: " & Format(Val(Campo(p, 14)), "#,##0.00") & vbCrLf
     msg = msg & vbCrLf & "Righe della matrice: " & N(Campo(p, 4)) & vbCrLf
     msg = msg & "CSV: " & outCsv & vbCrLf & "Tempo Python: " & Campo(p, 11) & " s"
     MsgBox msg, vbInformation, "Accodamento graduatorie"
