@@ -483,3 +483,34 @@ volte meno memoria, ~2 volte piu' lento; risultati identici). Con la
 costante VBA `LETTURA_BASSO_CONSUMO = True` si usa subito quel lettore. Il
 foglio `Info` riporta il lettore usato e se Python e' a 32 bit (in quel caso
 installare la versione a 64 bit).
+
+---
+
+# Accodamento delle graduatorie
+
+- `python/accoda_graduatorie.py` - accodamento, mesi e oneri per anno, matrice
+- `vba/AccodaGraduatorie.bas` - macro `AccodaGraduatorie` (modulo `modAccodaGraduatorie`)
+
+La macro chiede i **file di origine** (selezione multipla), **dove salvare il
+CSV** e **dove salvare l'Excel**. Di ogni file si leggono solo i fogli
+`Graduatoria aaaa` (2022 ... 2026; per il 2026 anche con lo scrutinio, es.
+`Graduatoria 2026 1°`), con le colonne CODICE SEDE ... DECORRENZA, SCADENZA
+INDENNITA', STATO DOMANDA, ONERE (date `aaaammgg`). I codici restano testo
+(zeri iniziali conservati).
+
+- **CSV** (`;`, decimali `,`): file, foglio, graduatoria, scrutinio, tutte le
+  colonne e, a seguire:
+  - `Mesi fruizione`: dal mese di DECORRENZA (compreso) al mese di SCADENZA
+    INDENNITA' (escluso); 0 se la scadenza non e' successiva alla decorrenza
+  - `Onere mensile` = ONERE / Mesi fruizione
+  - `Mesi 2022 ... 2026`, `Onere 2022 ... 2026` (= onere mensile x mesi
+    dell'anno)
+  - `Mesi altri anni`, `Onere altri anni`: la parte fuori dal 2022-2026, cosi'
+    per ogni domanda la somma degli oneri annui + altri anni = ONERE
+- **Excel**, foglio `Matrice`: `Anno decorrenza | Anno fine | Anno onere |
+  Categoria | Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda
+  | Importo (somma) | Numero (domande)`. Ogni domanda conta in ogni anno onere
+  in cui ha mesi di fruizione; le domande senza mesi nel periodo compaiono
+  con Anno onere vuoto e Importo 0. Foglio `Info`: totali e controlli.
+
+Anni del periodo: costante `ANNI` nello script.

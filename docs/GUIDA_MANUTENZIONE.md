@@ -36,6 +36,7 @@ tiene bassi i tempi anche con milioni di righe.
 | `EstraiLiquidati` (`modEstraiLiquidati`) | `estrai_liquidati.py` | **Verifica** di AccodaTable1: tutti i record con IMP_LIQUIDATO > 0, senza depurazione, con numerazione delle occorrenze + pivot |
 | `AccodaRate` (`modAccodaRate`) | `accoda_rate.py` | Accoda i file con le rate (lordo/netto/anno rata 1..3), una riga per rata + pivot |
 | `AnalisiDomande` (`modAnalisiDomande`) | `analisi_domande.py` | Domande di pensione moredi: matrice per stato e onere stimato delle domande non agganciate |
+| `AccodaGraduatorie` (`modAccodaGraduatorie`) | `accoda_graduatorie.py` | Fogli "Graduatoria aaaa": accodamento in CSV con mesi di fruizione e oneri 2022-2026, matrice aggregata |
 | `ImportaDatiMensili`, `Filtra`, ... (`ImportaMensile`) | `filtra_*.py` | Strumento preesistente (consolidato mensile DC Pensioni): vedi la prima parte del `README.md` |
 
 ---
@@ -314,6 +315,21 @@ duplicati.
   volta. Opzione `--basso-consumo` (costante VBA `LETTURA_BASSO_CONSUMO`) per
   usarlo subito. Lo stesso schema si puo' applicare agli altri script se
   danno errori di memoria.
+
+### 4.8 AccodaGraduatorie - `accoda_graduatorie.py`
+
+- **Input**: piu' file; si leggono solo i fogli il cui nome corrisponde a
+  `RE_FOGLIO` ("Graduatoria" + anno + eventuale scrutinio). Colonne usate nei
+  calcoli: `CHIAVI` (categoria, tipo attivita' gravosa, tipologia webdom,
+  decorrenza, scadenza indennita', stato domanda, onere); nomi riconosciuti
+  ignorando maiuscole, spazi, apostrofi e accenti (`_chiave` con
+  normalizzazione Unicode).
+- **Mesi** (`mesi_per_anno`): indice mese = anno x 12 + mese; fruizione =
+  [mese decorrenza, mese scadenza), cioe' il mese di scadenza escluso; mesi
+  dell'anno A = intersezione con [gennaio A, gennaio A+1). Periodo: `ANNI`.
+- **Output**: CSV con tutti i record (nessun limite di righe) ed Excel con la
+  matrice (una riga per combinazione, ogni domanda ripetuta per ogni anno
+  onere con mesi > 0) e il foglio Info con la quadratura.
 
 ---
 
