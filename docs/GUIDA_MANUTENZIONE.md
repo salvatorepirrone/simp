@@ -333,8 +333,9 @@ duplicati.
 - **Scadenza corretta** (`correggi_scadenze`): fogli `Domande di prestazione`
   (`leggi_domande_prestazione`) e `decodifica precoci` (`leggi_decodifica`,
   colonna CF trovata per nome o per contenuto) raccolti da tutti i file. Domanda
-  trovata -> max(scadenza, primo giorno del mese dopo la Data Presentazione),
-  con piu' domande la prima per data (qualsiasi stato: **da confermare**);
+  trovata -> max(scadenza, primo giorno del mese dopo la Data Presentazione);
+  si usano solo domande accolte (stato che inizia con "Accolta") o giacenti
+  (`_stato`): la prima accolta per data, in assenza la prima giacente;
   non trovata -> `SCADENZA_SE_NON_TROVATA` (1/1/2027). Gli oneri corretti
   usano l'onere mensile originale; se i mesi originali sono 0 l'onere mensile
   non e' calcolabile e l'onere corretto resta 0 (contato in Info).

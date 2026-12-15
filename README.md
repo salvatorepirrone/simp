@@ -509,10 +509,11 @@ INDENNITA', STATO DOMANDA, ONERE (date `aaaammgg`). I codici restano testo
     per ogni domanda la somma degli oneri annui + altri anni = ONERE
 - **Scadenza corretta** (in fondo al CSV): dai fogli `Domande di prestazione`
   e `decodifica precoci` (letti da tutti i file): codice fiscale della
-  graduatoria -> decodifica -> Id Univoco -> domanda. Se la domanda c'e', la
-  scadenza corretta e' la maggiore tra SCADENZA INDENNITA' e il primo giorno
-  del mese successivo alla Data Presentazione (con piu' domande, la prima per
-  data); se non c'e', 01/01/2027. Colonne: Id Univoco, Esito aggancio, N.
+  graduatoria -> decodifica -> Id Univoco -> domanda. Si usano solo le domande
+  **accolte** (anche "Accolta senza emissione elaborati") o **giacenti**: la
+  prima accolta per data, in assenza la prima giacente. Se c'e', la scadenza
+  corretta e' la maggiore tra SCADENZA INDENNITA' e il primo giorno del mese
+  successivo alla sua Data Presentazione; se non c'e', 01/01/2027. Colonne: Id Univoco, Esito aggancio, N.
   domande, Num Domanda, Data domanda, Scadenza corretta, Mesi corretti,
   Mesi/Onere corretto 2022-2026 e altri anni (onere corretto = onere mensile
   originale x mesi corretti).

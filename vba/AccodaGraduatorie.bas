@@ -21,9 +21,10 @@ Attribute VB_Name = "modAccodaGraduatorie"
 '          Mesi 2022 ... 2026, Onere 2022 ... 2026, Mesi/Onere altri anni;
 '          poi la SCADENZA CORRETTA e gli oneri corretti: CF della graduatoria
 '          -> foglio "decodifica precoci" -> Id Univoco -> foglio "Domande di
-'          prestazione"; domanda trovata: la maggiore tra la scadenza e il primo
-'          giorno del mese successivo alla Data Presentazione; non trovata:
-'          01/01/2027. Onere corretto AAAA = onere mensile x mesi corretti AAAA
+'          prestazione"; si usano solo le domande accolte o giacenti (la prima
+'          accolta per data, in assenza la prima giacente): la maggiore tra la
+'          scadenza e il primo giorno del mese successivo alla Data
+'          Presentazione; nessuna domanda accolta o giacente: 01/01/2027. Onere corretto AAAA = onere mensile x mesi corretti AAAA
 '   Excel  Matrice: Anno decorrenza | Anno fine | Anno onere | Categoria |
 '          Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda |
 '          Importo | Importo corretto | Numero | Numero corretto;

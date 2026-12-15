@@ -35,12 +35,15 @@ SCADENZA CORRETTA (colonne in fondo al CSV): dai fogli "Domande di
 prestazione" (Num Domanda, Id Univoco, ..., Data Presentazione, ...) e
 "decodifica precoci" (Id Univoco <-> codice fiscale), letti da tutti i file:
   codice fiscale della graduatoria -> decodifica -> Id Univoco -> domande
-  - domanda trovata: Scadenza corretta = la maggiore tra la SCADENZA
-    INDENNITA' e il primo giorno del mese successivo alla Data Presentazione
-    (se l'Id ha piu' domande si usa la prima per data);
-  - domanda non trovata: Scadenza corretta = 01/01/2027.
-  Colonne: Id Univoco | Esito aggancio | N. domande prestazione | Num Domanda
-  prestazione | Data domanda prestazione | Scadenza corretta | Mesi corretti |
+  - si usano solo le domande ACCOLTE (anche "Accolta senza emissione
+    elaborati") o GIACENTI: la prima accolta per data, in assenza la prima
+    giacente;
+  - domanda usabile trovata: Scadenza corretta = la maggiore tra la SCADENZA
+    INDENNITA' e il primo giorno del mese successivo alla Data Presentazione;
+  - nessuna domanda accolta o giacente: Scadenza corretta = 01/01/2027.
+  Colonne: Id Univoco | Esito aggancio | N. domande prestazione | N. domande
+  accolte o giacenti | Num Domanda prestazione | Stato domanda prestazione |
+  Data domanda prestazione | Scadenza corretta | Mesi corretti |
   Mesi corretti AAAA | Onere corretto AAAA (= Onere mensile x Mesi corretti
   AAAA) | Mesi/Onere corretto altri anni.
 
@@ -347,6 +350,17 @@ def leggi_decodifica(righe, etichetta):
     raise ValueError('%s: colonna "Id Univoco" non trovata' % etichetta)
 
 
+def _stato(t):
+    """'Accolta', 'Accolta senza emissione elaborati' -> 'accolta';
+    'Giacente' -> 'giacente'; altro -> ''."""
+    t = (t or '').strip().lower()
+    if t.startswith('accolta'):
+        return 'accolta'
+    if t.startswith('giacente'):
+        return 'giacente'
+    return ''
+
+
 def mese_successivo(d):
     """Primo giorno del mese successivo a d (anno, mese, giorno)."""
     return (d[0] + 1, 1, 1) if d[1] == 12 else (d[0], d[1] + 1, 1)
@@ -429,36 +443,47 @@ def elabora_file(path):
 
 def correggi_scadenze(record, domande, decod):
     """Scadenza corretta e oneri corretti per ogni record:
-    - domanda di prestazione trovata (CF -> decodifica -> Id Univoco -> domanda):
-      la maggiore tra la scadenza della graduatoria e il primo giorno del mese
-      successivo alla Data Presentazione della domanda (se ci sono piu' domande
-      per lo stesso Id si usa la prima per data);
-    - domanda non trovata: SCADENZA_SE_NON_TROVATA (1/1/2027).
+    - si considerano solo le domande di prestazione ACCOLTE (anche "Accolta
+      senza emissione elaborati") o GIACENTI (CF -> decodifica -> Id Univoco ->
+      domande): la prima accolta per data, in assenza la prima giacente;
+    - domanda usabile trovata: la maggiore tra la scadenza della graduatoria e
+      il primo giorno del mese successivo alla sua Data Presentazione;
+    - nessuna domanda accolta o giacente: SCADENZA_SE_NON_TROVATA (1/1/2027).
     Gli oneri corretti usano lo stesso onere mensile (ONERE / mesi originali)."""
     conta = {}
     for x in record:
         id_ = decod.get(x['cf']) if x['cf'] else None
-        lista = domande.get(id_, []) if id_ else []
+        tutte = domande.get(id_, []) if id_ else []
+        # solo domande accolte o giacenti: la prima accolta per data, in
+        # assenza la prima giacente
+        accolte = sorted(d for d in tutte if _stato(d[2]) == 'accolta')
+        giacenti = sorted(d for d in tutte if _stato(d[2]) == 'giacente')
+        scelta = accolte[0] if accolte else (giacenti[0] if giacenti else None)
         if not x['cf']:
             esito = 'Codice fiscale vuoto'
         elif id_ is None:
             esito = 'CF assente nella decodifica'
-        elif not lista:
+        elif not tutte:
             esito = 'Nessuna domanda per l\'Id Univoco'
+        elif scelta is None:
+            esito = 'Nessuna domanda accolta o giacente'
+        elif accolte:
+            esito = 'Domanda accolta'
         else:
-            esito = 'Domanda trovata'
+            esito = 'Domanda giacente'
         conta[esito] = conta.get(esito, 0) + 1
-        if lista:
-            prima = min(lista)                      # domanda con la data minore
-            dom = prima[0]
+        if scelta:
+            dom = scelta[0]
             cand = mese_successivo(dom)
             sca_c = max(x['sca'], cand) if x['sca'] else cand
         else:
             dom, sca_c = None, SCADENZA_SE_NON_TROVATA
         mesi_c, per_anno_c, altri_c = mesi_per_anno(x['dec'], sca_c)
-        x.update({'id': id_ or '', 'data_dom': dom, 'n_dom': len(lista), 'esito': esito,
+        x.update({'id': id_ or '', 'data_dom': dom, 'n_dom': len(tutte), 'esito': esito,
                   'sca_c': sca_c, 'mesi_c': mesi_c, 'per_anno_c': per_anno_c,
-                  'altri_c': altri_c, 'num_dom': prima[1] if lista else ''})
+                  'altri_c': altri_c, 'num_dom': scelta[1] if scelta else '',
+                  'stato_dom': scelta[2] if scelta else '',
+                  'n_utili': len(accolte) + len(giacenti)})
     return conta
 
 
@@ -477,7 +502,8 @@ def scrivi_csv(path, record, intestazione):
                    ['Mesi %d' % a for a in ANNI] + ['Onere %d' % a for a in ANNI] +
                    ['Mesi altri anni', 'Onere altri anni'] +
                    ['Id Univoco', 'Esito aggancio', 'N. domande prestazione',
-                    'Num Domanda prestazione', 'Data domanda prestazione', 'Scadenza corretta',
+                    'N. domande accolte o giacenti', 'Num Domanda prestazione',
+                    'Stato domanda prestazione', 'Data domanda prestazione', 'Scadenza corretta',
                     'Mesi corretti'] +
                    ['Mesi corretti %d' % a for a in ANNI] +
                    ['Onere corretto %d' % a for a in ANNI] +
@@ -488,7 +514,8 @@ def scrivi_csv(path, record, intestazione):
                        [x['per_anno'][a] for a in ANNI] +
                        [num(x['mensile'] * x['per_anno'][a]) for a in ANNI] +
                        [x['mesi_altri'], num(x['mensile'] * x['mesi_altri'])] +
-                       [x['id'], x['esito'], x['n_dom'], x['num_dom'], gma(x['data_dom']),
+                       [x['id'], x['esito'], x['n_dom'], x['n_utili'], x['num_dom'],
+                        x['stato_dom'], gma(x['data_dom']),
                         gma(x['sca_c']), x['mesi_c']] +
                        [x['per_anno_c'][a] for a in ANNI] +
                        [num(x['mensile'] * x['per_anno_c'][a]) for a in ANNI] +
@@ -622,8 +649,9 @@ def main():
     mesi_zero = sum(1 for x in record if x['mesi'] == 0)
     onere_mesi_zero = sum(x['onere'] for x in record if x['mesi'] == 0)
     date_ko = sum(1 for x in record if x['date_ko'])
+    trovate = conta.get('Domanda accolta', 0) + conta.get('Domanda giacente', 0)
     corretto = sum(x['mensile'] * x['per_anno_c'][y] for x in record for y in ANNI)
-    piu_domande = sum(1 for x in record if x['n_dom'] > 1)
+    piu_domande = sum(1 for x in record if x['n_utili'] > 1)
     mensile_zero = sum(1 for x in record if x['mesi'] == 0 and x['mesi_c'] > 0 and x['onere'] > 0)
     onere_ko = sum(1 for x in record if x['onere_ko'])
     info = [['Elaborazione del', time.strftime('%d/%m/%Y %H:%M')],
@@ -644,7 +672,8 @@ def main():
             ['Righe "Domande di prestazione" lette (Id Univoco distinti)', len(domande)],
             ['Codici fiscali nella decodifica', len(decod)]] + \
            [['  ' + k, v] for k, v in sorted(conta.items())] + \
-           [['  di cui con piu\' domande di prestazione (usata la prima per data)', piu_domande],
+           [['  con piu\' domande accolte o giacenti (usata la prima accolta, '
+             'in assenza la prima giacente)', piu_domande],
             ['Onere corretto %d-%d' % (ANNI[0], ANNI[-1]), corretto],
             ['Domande con ONERE > 0 ma 0 mesi originali (onere mensile non calcolabile, '
              'onere corretto = 0)', mensile_zero],
@@ -656,7 +685,7 @@ def main():
     print('OK|%d|%d|%d|%d|%.2f|%.2f|%.2f|%d|%d|%d|%.1f|%d|%d|%.2f|%d' % (
         len(files), len(info_fogli), len(record), len(m), tot, ripartito, altri,
         mesi_zero, date_ko, onere_ko, time.time() - t0,
-        conta.get('Domanda trovata', 0), len(record) - conta.get('Domanda trovata', 0),
+        trovate, len(record) - trovate,
         corretto, piu_domande))
 
 
