@@ -19,15 +19,18 @@ Attribute VB_Name = "modAccodaGraduatorie"
 '          colonne del foglio) e a seguire: Mesi fruizione (dal mese di
 '          decorrenza al mese di scadenza escluso), Onere mensile (ONERE / mesi),
 '          Mesi 2022 ... 2026, Onere 2022 ... 2026, Mesi/Onere altri anni;
-'          poi la SCADENZA CORRETTA e gli oneri corretti: CF della graduatoria
+'          poi la DECORRENZA CORRETTA e gli oneri corretti: CF della graduatoria
 '          -> foglio "decodifica precoci" -> Id Univoco -> foglio "Domande di
 '          prestazione"; si usano solo le domande accolte o giacenti (la prima
 '          accolta per data, in assenza la prima giacente): la maggiore tra la
-'          scadenza e il primo giorno del mese successivo alla Data
-'          Presentazione; nessuna domanda accolta o giacente: 01/01/2027. Onere corretto AAAA = onere mensile x mesi corretti AAAA
+'          decorrenza e il primo giorno del mese successivo alla Data
+'          Presentazione; nessuna domanda accolta o giacente: 01/01/2027.
+'          Mesi corretti = dalla decorrenza corretta alla scadenza (invariata);
+'          Onere corretto AAAA = onere mensile x mesi corretti AAAA
 '   Excel  Matrice: Anno decorrenza | Anno fine | Anno onere | Categoria |
 '          Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda |
 '          Importo | Importo corretto | Numero | Numero corretto;
+'          Pivot (creato dalla macro, primo foglio) sulla matrice;
 '          Info: controlli e totali
 '
 ' PREREQUISITI:
@@ -146,7 +149,11 @@ Sub AccodaGraduatorie()
     ' 13 domande_non_trovate | 14 tot_onere_corretto | 15 piu_domande
     Dim p() As String, msg As String
     p = Split(Split(txt, vbCrLf)(0), "|")
-    Workbooks.Open outXlsx
+    Dim wbOut As Workbook, esitoPivot As String
+    Set wbOut = Workbooks.Open(outXlsx)
+    Application.StatusBar = "Creazione tabella pivot..."
+    esitoPivot = CreaPivotMatrice(wbOut)
+    Application.StatusBar = False
 
     msg = "File elaborati: " & N(Campo(p, 1)) & " - fogli Graduatoria letti: " & N(Campo(p, 2)) & vbCrLf
     msg = msg & "Domande accodate: " & N(Campo(p, 3)) & vbCrLf & vbCrLf
@@ -161,15 +168,82 @@ Sub AccodaGraduatorie()
     If Val(Campo(p, 10)) > 0 Then
         msg = msg & "ATTENZIONE: ONERE non numerico (considerato 0): " & N(Campo(p, 10)) & vbCrLf
     End If
-    msg = msg & vbCrLf & "Scadenza corretta (domande di prestazione):" & vbCrLf
+    msg = msg & vbCrLf & "Decorrenza corretta (domande di prestazione accolte o giacenti):" & vbCrLf
     msg = msg & "   domanda trovata: " & N(Campo(p, 12)) & _
           IIf(Val(Campo(p, 15)) > 0, " (di cui con piu' domande: " & N(Campo(p, 15)) & ")", "") & vbCrLf
-    msg = msg & "   non trovata (scadenza 01/01/2027): " & N(Campo(p, 13)) & vbCrLf
+    msg = msg & "   non trovata (decorrenza 01/01/2027): " & N(Campo(p, 13)) & vbCrLf
     msg = msg & "   onere corretto 2022-2026: " & Format(Val(Campo(p, 14)), "#,##0.00") & vbCrLf
-    msg = msg & vbCrLf & "Righe della matrice: " & N(Campo(p, 4)) & vbCrLf
+    msg = msg & vbCrLf & "Righe della matrice: " & N(Campo(p, 4)) & " - " & esitoPivot & vbCrLf
     msg = msg & "CSV: " & outCsv & vbCrLf & "Tempo Python: " & Campo(p, 11) & " s"
     MsgBox msg, vbInformation, "Accodamento graduatorie"
 End Sub
+
+'------------------------------------------------------------------------------
+' Foglio "Pivot" (primo foglio) con una tabella pivot sul foglio "Matrice":
+'   filtri:  Graduatoria, Categoria, Tipo attivita' gravosa, Tipologia,
+'            Stato domanda, Anno decorrenza
+'   righe:   Anno onere
+'   valori:  somma di Importo, Importo corretto, Numero, Numero corretto
+' Il layout si puo' poi cambiare trascinando i campi. Il file viene salvato.
+Private Function CreaPivotMatrice(wb As Workbook) As String
+    Dim wsM As Worksheet, wsP As Worksheet, rng As Range, ultima As Long, ultCol As Long
+    Dim pc As PivotCache, pt As PivotTable, nome As Variant
+
+    Set wsM = wb.Worksheets("Matrice")
+    ultima = wsM.Cells(wsM.Rows.Count, "I").End(xlUp).Row     ' colonna Importo
+    If ultima < 2 Then
+        CreaPivotMatrice = "pivot non creata (matrice vuota)"
+        Exit Function
+    End If
+    ultCol = wsM.Cells(1, wsM.Columns.Count).End(xlToLeft).Column
+    Set rng = wsM.Range(wsM.Cells(1, 1), wsM.Cells(ultima, ultCol))
+
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    wb.Worksheets("Pivot").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+
+    Set wsP = wb.Worksheets.Add(Before:=wb.Worksheets(1))
+    wsP.Name = "Pivot"
+    Set pc = wb.PivotCaches.Create(SourceType:=xlDatabase, _
+        SourceData:="Matrice!" & rng.Address(ReferenceStyle:=xlR1C1))
+    Set pt = pc.CreatePivotTable(TableDestination:=wsP.Range("A3"), TableName:="PivotGraduatorie")
+
+    pt.ManualUpdate = True
+    For Each nome In Array("Graduatoria", "Categoria", "Tipo attivita' gravosa", "Tipologia", _
+                           "Stato domanda", "Anno decorrenza")
+        pt.PivotFields(nome).Orientation = xlPageField
+    Next nome
+    pt.PivotFields("Anno onere").Orientation = xlRowField
+    With pt.AddDataField(pt.PivotFields("Importo"), "Tot Importo", xlSum)
+        .NumberFormat = "#,##0.00"
+    End With
+    With pt.AddDataField(pt.PivotFields("Importo corretto"), "Tot Importo corretto", xlSum)
+        .NumberFormat = "#,##0.00"
+    End With
+    With pt.AddDataField(pt.PivotFields("Numero"), "Tot Numero", xlSum)
+        .NumberFormat = "#,##0"
+    End With
+    With pt.AddDataField(pt.PivotFields("Numero corretto"), "Tot Numero corretto", xlSum)
+        .NumberFormat = "#,##0"
+    End With
+    pt.RowAxisLayout xlCompactRow
+    pt.ManualUpdate = False
+
+    wsP.Range("A1").Value = "Pivot sul foglio Matrice (graduatorie)"
+    wsP.Range("A1").Font.Bold = True
+    wsP.Columns("A:E").ColumnWidth = 20
+    wsP.Activate
+    wsP.Range("A1").Select
+    Application.ScreenUpdating = True
+
+    Application.DisplayAlerts = False
+    wb.Save
+    Application.DisplayAlerts = True
+    CreaPivotMatrice = "foglio Pivot creato"
+End Function
 
 Sub ReimpostaPercorsoScriptGraduatorie()
     On Error Resume Next

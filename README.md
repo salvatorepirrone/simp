@@ -507,19 +507,25 @@ INDENNITA', STATO DOMANDA, ONERE (date `aaaammgg`). I codici restano testo
     dell'anno)
   - `Mesi altri anni`, `Onere altri anni`: la parte fuori dal 2022-2026, cosi'
     per ogni domanda la somma degli oneri annui + altri anni = ONERE
-- **Scadenza corretta** (in fondo al CSV): dai fogli `Domande di prestazione`
+- **Decorrenza corretta** (in fondo al CSV): dai fogli `Domande di prestazione`
   e `decodifica precoci` (letti da tutti i file): codice fiscale della
   graduatoria -> decodifica -> Id Univoco -> domanda. Si usano solo le domande
   **accolte** (anche "Accolta senza emissione elaborati") o **giacenti**: la
-  prima accolta per data, in assenza la prima giacente. Se c'e', la scadenza
-  corretta e' la maggiore tra SCADENZA INDENNITA' e il primo giorno del mese
-  successivo alla sua Data Presentazione; se non c'e', 01/01/2027. Colonne: Id Univoco, Esito aggancio, N.
-  domande, Num Domanda, Data domanda, Scadenza corretta, Mesi corretti,
-  Mesi/Onere corretto 2022-2026 e altri anni (onere corretto = onere mensile
-  originale x mesi corretti).
+  prima accolta per data, in assenza la prima giacente. Se c'e', la decorrenza
+  corretta e' la maggiore tra DECORRENZA e il primo giorno del mese successivo
+  alla sua Data Presentazione; se non c'e', 01/01/2027. I mesi corretti vanno
+  dalla decorrenza corretta alla SCADENZA INDENNITA' (invariata), quindi gli
+  oneri corretti (= onere mensile originale x mesi corretti) non superano mai
+  quelli originali. Colonne: Id Univoco, Esito aggancio, N. domande, N. domande
+  accolte o giacenti, Num Domanda, Stato domanda, Data domanda, Decorrenza
+  corretta, Mesi corretti, Mesi/Onere corretto 2022-2026 e altri anni.
 - **Excel**, foglio `Matrice`: `Anno decorrenza | Anno fine | Anno onere |
   Categoria | Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda
-  | Importo | Importo corretto | Numero | Numero corretto`. Ogni domanda conta in ogni anno onere
+  | Importo | Importo corretto | Numero | Numero corretto`.
+- **Pivot** (creato dalla macro, primo foglio): filtri Graduatoria, Categoria,
+  Tipo attivita' gravosa, Tipologia, Stato domanda, Anno decorrenza; righe
+  Anno onere; valori somma di Importo, Importo corretto, Numero, Numero
+  corretto. Ogni domanda conta in ogni anno onere
   in cui ha mesi di fruizione; le domande senza mesi nel periodo compaiono
   con Anno onere vuoto e Importo 0. Foglio `Info`: totali e controlli.
 

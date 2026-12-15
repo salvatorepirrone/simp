@@ -330,15 +330,18 @@ duplicati.
 - **Output**: CSV con tutti i record (nessun limite di righe) ed Excel con la
   matrice (una riga per combinazione, ogni domanda ripetuta per ogni anno
   onere con mesi > 0) e il foglio Info con la quadratura.
-- **Scadenza corretta** (`correggi_scadenze`): fogli `Domande di prestazione`
-  (`leggi_domande_prestazione`) e `decodifica precoci` (`leggi_decodifica`,
-  colonna CF trovata per nome o per contenuto) raccolti da tutti i file. Domanda
-  trovata -> max(scadenza, primo giorno del mese dopo la Data Presentazione);
-  si usano solo domande accolte (stato che inizia con "Accolta") o giacenti
-  (`_stato`): la prima accolta per data, in assenza la prima giacente;
-  non trovata -> `SCADENZA_SE_NON_TROVATA` (1/1/2027). Gli oneri corretti
-  usano l'onere mensile originale; se i mesi originali sono 0 l'onere mensile
-  non e' calcolabile e l'onere corretto resta 0 (contato in Info).
+- **Decorrenza corretta** (`correggi_decorrenze`): fogli `Domande di
+  prestazione` (`leggi_domande_prestazione`) e `decodifica precoci`
+  (`leggi_decodifica`, colonna CF trovata per nome o per contenuto) raccolti da
+  tutti i file. Si usano solo domande accolte (stato che inizia con "Accolta")
+  o giacenti (`_stato`): la prima accolta per data, in assenza la prima
+  giacente. Domanda trovata -> decorrenza corretta = max(DECORRENZA, primo
+  giorno del mese dopo la Data Presentazione); non trovata ->
+  `DECORRENZA_SE_NON_TROVATA` (1/1/2027). Mesi corretti = dalla decorrenza
+  corretta alla scadenza originale; oneri corretti = onere mensile originale x
+  mesi corretti, quindi sempre <= oneri originali. Se i mesi originali sono 0
+  l'onere mensile non e' calcolabile e l'onere corretto resta 0 (contato in
+  Info). Pivot creata dalla macro (`CreaPivotMatrice`).
 
 ---
 

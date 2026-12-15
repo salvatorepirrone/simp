@@ -31,19 +31,21 @@ scrutinio | tutte le colonne del foglio | e, a seguire:
                    (cosi' Onere 2022 + ... + Onere 2026 + Onere altri anni =
                    ONERE per ogni domanda con mesi > 0)
 
-SCADENZA CORRETTA (colonne in fondo al CSV): dai fogli "Domande di
+DECORRENZA CORRETTA (colonne in fondo al CSV): dai fogli "Domande di
 prestazione" (Num Domanda, Id Univoco, ..., Data Presentazione, ...) e
 "decodifica precoci" (Id Univoco <-> codice fiscale), letti da tutti i file:
   codice fiscale della graduatoria -> decodifica -> Id Univoco -> domande
   - si usano solo le domande ACCOLTE (anche "Accolta senza emissione
     elaborati") o GIACENTI: la prima accolta per data, in assenza la prima
     giacente;
-  - domanda usabile trovata: Scadenza corretta = la maggiore tra la SCADENZA
-    INDENNITA' e il primo giorno del mese successivo alla Data Presentazione;
-  - nessuna domanda accolta o giacente: Scadenza corretta = 01/01/2027.
+  - domanda usabile trovata: Decorrenza corretta = la maggiore tra la
+    DECORRENZA e il primo giorno del mese successivo alla Data Presentazione;
+  - nessuna domanda accolta o giacente: Decorrenza corretta = 01/01/2027.
+  Mesi corretti: dalla decorrenza corretta alla SCADENZA INDENNITA' (invariata,
+  mese di scadenza escluso), quindi oneri corretti <= oneri originali.
   Colonne: Id Univoco | Esito aggancio | N. domande prestazione | N. domande
   accolte o giacenti | Num Domanda prestazione | Stato domanda prestazione |
-  Data domanda prestazione | Scadenza corretta | Mesi corretti |
+  Data domanda prestazione | Decorrenza corretta | Mesi corretti |
   Mesi corretti AAAA | Onere corretto AAAA (= Onere mensile x Mesi corretti
   AAAA) | Mesi/Onere corretto altri anni.
 
@@ -51,7 +53,7 @@ Excel:
   Matrice  Anno decorrenza | Anno fine | Anno onere | Categoria |
            Tipo attivita' gravosa | Tipologia | Graduatoria | Stato domanda |
            Importo (somma dell'onere dell'anno) | Importo corretto (con la
-           scadenza corretta) | Numero (domande con fruizione nell'anno) |
+           decorrenza corretta) | Numero (domande con fruizione nell'anno) |
            Numero corretto (domande con fruizione corretta nell'anno)
            Una riga per ogni combinazione; ogni domanda conta in ogni anno
            onere (2022-2026) in cui ha mesi di fruizione. Le domande senza
@@ -94,7 +96,7 @@ CHIAVI = {
 }
 
 
-SCADENZA_SE_NON_TROVATA = (2027, 1, 1)    # scadenza corretta se la domanda non c'e'
+DECORRENZA_SE_NON_TROVATA = (2027, 1, 1)  # decorrenza corretta se la domanda non c'e'
 RE_CF = re.compile(r'^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$')
 
 
@@ -441,15 +443,19 @@ def elabora_file(path):
     return record, info, intestazione, domande, decod
 
 
-def correggi_scadenze(record, domande, decod):
-    """Scadenza corretta e oneri corretti per ogni record:
+def correggi_decorrenze(record, domande, decod):
+    """DECORRENZA corretta e oneri corretti per ogni record:
     - si considerano solo le domande di prestazione ACCOLTE (anche "Accolta
       senza emissione elaborati") o GIACENTI (CF -> decodifica -> Id Univoco ->
       domande): la prima accolta per data, in assenza la prima giacente;
-    - domanda usabile trovata: la maggiore tra la scadenza della graduatoria e
-      il primo giorno del mese successivo alla sua Data Presentazione;
-    - nessuna domanda accolta o giacente: SCADENZA_SE_NON_TROVATA (1/1/2027).
-    Gli oneri corretti usano lo stesso onere mensile (ONERE / mesi originali)."""
+    - domanda usabile trovata: la maggiore tra la DECORRENZA della graduatoria
+      e il primo giorno del mese successivo alla sua Data Presentazione;
+    - nessuna domanda accolta o giacente: DECORRENZA_SE_NON_TROVATA (1/1/2027).
+    I mesi corretti vanno dalla decorrenza corretta alla SCADENZA INDENNITA'
+    (invariata, mese di scadenza escluso); gli oneri corretti usano lo stesso
+    onere mensile (ONERE / mesi originali). La decorrenza corretta non e' mai
+    anteriore a quella originale, quindi gli oneri corretti non superano mai
+    quelli originali."""
     conta = {}
     for x in record:
         id_ = decod.get(x['cf']) if x['cf'] else None
@@ -475,12 +481,12 @@ def correggi_scadenze(record, domande, decod):
         if scelta:
             dom = scelta[0]
             cand = mese_successivo(dom)
-            sca_c = max(x['sca'], cand) if x['sca'] else cand
+            dec_c = max(x['dec'], cand) if x['dec'] else cand
         else:
-            dom, sca_c = None, SCADENZA_SE_NON_TROVATA
-        mesi_c, per_anno_c, altri_c = mesi_per_anno(x['dec'], sca_c)
+            dom, dec_c = None, DECORRENZA_SE_NON_TROVATA
+        mesi_c, per_anno_c, altri_c = mesi_per_anno(dec_c, x['sca'])
         x.update({'id': id_ or '', 'data_dom': dom, 'n_dom': len(tutte), 'esito': esito,
-                  'sca_c': sca_c, 'mesi_c': mesi_c, 'per_anno_c': per_anno_c,
+                  'dec_c': dec_c, 'mesi_c': mesi_c, 'per_anno_c': per_anno_c,
                   'altri_c': altri_c, 'num_dom': scelta[1] if scelta else '',
                   'stato_dom': scelta[2] if scelta else '',
                   'n_utili': len(accolte) + len(giacenti)})
@@ -503,7 +509,7 @@ def scrivi_csv(path, record, intestazione):
                    ['Mesi altri anni', 'Onere altri anni'] +
                    ['Id Univoco', 'Esito aggancio', 'N. domande prestazione',
                     'N. domande accolte o giacenti', 'Num Domanda prestazione',
-                    'Stato domanda prestazione', 'Data domanda prestazione', 'Scadenza corretta',
+                    'Stato domanda prestazione', 'Data domanda prestazione', 'Decorrenza corretta',
                     'Mesi corretti'] +
                    ['Mesi corretti %d' % a for a in ANNI] +
                    ['Onere corretto %d' % a for a in ANNI] +
@@ -516,7 +522,7 @@ def scrivi_csv(path, record, intestazione):
                        [x['mesi_altri'], num(x['mensile'] * x['mesi_altri'])] +
                        [x['id'], x['esito'], x['n_dom'], x['n_utili'], x['num_dom'],
                         x['stato_dom'], gma(x['data_dom']),
-                        gma(x['sca_c']), x['mesi_c']] +
+                        gma(x['dec_c']), x['mesi_c']] +
                        [x['per_anno_c'][a] for a in ANNI] +
                        [num(x['mensile'] * x['per_anno_c'][a]) for a in ANNI] +
                        [x['altri_c'], num(x['mensile'] * x['altri_c'])])
@@ -636,7 +642,7 @@ def main():
             decod.setdefault(cf, id_)
     if not record:
         raise RuntimeError('nessun foglio "Graduatoria aaaa" nei file indicati')
-    conta = correggi_scadenze(record, domande, decod)
+    conta = correggi_decorrenze(record, domande, decod)
 
     scrivi_csv(a.output_csv, record, intest)
     m = matrice(record)
@@ -668,7 +674,7 @@ def main():
             ['ONERE non numerico (considerato 0)', onere_ko],
             ['Righe della matrice', len(m)],
             [],
-            ['SCADENZA CORRETTA', ''],
+            ['DECORRENZA CORRETTA', ''],
             ['Righe "Domande di prestazione" lette (Id Univoco distinti)', len(domande)],
             ['Codici fiscali nella decodifica', len(decod)]] + \
            [['  ' + k, v] for k, v in sorted(conta.items())] + \
